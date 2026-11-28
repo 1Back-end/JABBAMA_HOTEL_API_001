@@ -49,19 +49,19 @@ class ExtractPermissions extends Command
             'code' => 'STOCK',
         ],
         'view_admin_stock_deductions_notification_draft' => [
-            'description' => 'Afficher les notifications admin de déductions de stocks en brouillon',
+            'description' => 'Afficher les notifications de déductions de stocks en brouillon',
             'category' => 'Notifications décisionnelles de déductions de stocks',
             'modules' => ['Gestion des stocks'],
             'code' => 'STOCK',
         ],
         'view_admin_stock_deductions_notification_pending' => [
-            'description' => 'Afficher les notifications admin de déductions de stocks en attente',
+            'description' => 'Afficher les notifications de déductions de stocks en attente',
             'category' => 'Notifications décisionnelles de déductions de stocks',
             'modules' => ['Gestion des stocks'],
             'code' => 'STOCK',
         ],
         'view_admin_stock_deductions_notification_validated' => [
-            'description' => 'Afficher les notifications admin de déductions de stocks validées',
+            'description' => 'Afficher les notifications de déductions de stocks validées',
             'category' => 'Notifications décisionnelles de déductions de stocks',
             'modules' => ['Gestion des stocks'],
             'code' => 'STOCK',
@@ -73,7 +73,7 @@ class ExtractPermissions extends Command
             'code' => 'STOCK',
         ],
         'view_admin_stock_deductions_notification_cancelled' => [
-            'description' => 'Afficher les notifications admin de déductions de stocks annulées',
+            'description' => 'Afficher les notifications de déductions de stocks annulées',
             'category' => 'Notifications décisionnelles de déductions de stocks',
             'modules' => ['Gestion des stocks'],
             'code' => 'STOCK',
