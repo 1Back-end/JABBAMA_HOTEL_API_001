@@ -28,7 +28,7 @@ enum PurchaseOrdersStatus: string
     }
     public static function safeLabel(?string $value): string
     {
-        return self::tryFrom($value)?->label() ?? 'Inconnu';
+        return self::tryFrom($value)?->label() ?? '';
     }
     public static function toArray(): array
     {

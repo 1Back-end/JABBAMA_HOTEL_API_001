@@ -110,6 +110,110 @@ class RoleController extends Controller
         ], Response::HTTP_CREATED);
     }
 
+    /**
+     * @param Request $request
+     * @return JsonResponse
+     *
+     * @permission RoleController::import
+     * @code STOCK, BAR, RESTAURANT
+     * @permission_desc Importer des rôles et permissions
+     * @throws \Throwable
+     */
+    public function import(Request $request)
+    {
+        $rolesInput = $request->input('roles', []);
+
+        if (!is_array($rolesInput) || empty($rolesInput)) {
+            return response()->json([
+                'message' => __("Aucun rôle à importer.")
+            ], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        $createdCount = 0;
+        $updatedCount = 0;
+        $errors = [];
+
+        DB::beginTransaction();
+        try {
+            foreach ($rolesInput as $index => $item) {
+                $roleName = strtoupper(trim($item['name'] ?? ''));
+
+                if ($roleName === '' || empty($item['description'])) {
+                    $errors[] = [
+                        'ligne' => $index + 1,
+                        'name' => $roleName ?: null,
+                        'message' => __("Les champs 'name' et 'description' sont obligatoires.")
+                    ];
+                    continue;
+                }
+
+                $roleData = [
+                    'name' => $roleName,
+                    'description' => $item['description'],
+                    'accueil_url' => $item['accueil_url'] ?? null,
+                ];
+
+                $existingRole = Role::where('name', $roleName)->first();
+
+                if ($existingRole) {
+                    $existingRole->update($roleData);
+                    $role = $existingRole;
+                    $updatedCount++;
+                } else {
+                    $role = Role::create($roleData);
+                    $createdCount++;
+                }
+
+                if (!empty($item['permissions']) && is_array($item['permissions'])) {
+                    $syncData = [];
+                    $authId = auth()->id();
+
+                    foreach ($item['permissions'] as $perm) {
+                        $permissionId = is_array($perm) ? ($perm['id'] ?? null) : $perm;
+
+                        if (!is_numeric($permissionId)) {
+                            $foundPerm = \App\Models\Permission::where('name', $perm)->first();
+                            $permissionId = $foundPerm?->id;
+                        }
+
+                        if ($permissionId && \App\Models\Permission::whereKey($permissionId)->exists()) {
+                            $syncData[$permissionId] = [
+                                'created_by' => $authId,
+                                'updated_by' => $authId,
+                            ];
+                        }
+                    }
+
+                    $role->permissions()->sync($syncData);
+                }
+            }
+
+            if (!empty($errors)) {
+                DB::rollBack();
+
+                return response()->json([
+                    'message' => __("Erreur lors de l'importation des rôles."),
+                    'errors' => $errors,
+                ], Response::HTTP_UNPROCESSABLE_ENTITY);
+            }
+
+            DB::commit();
+
+            return response()->json([
+                'message' => __("Importation des rôles et permissions effectuée avec succès !"),
+                'created' => $createdCount,
+                'updated' => $updatedCount,
+            ], Response::HTTP_CREATED);
+        } catch (\Exception $e) {
+            DB::rollBack();
+            Log::error($e->getMessage());
+
+            return response()->json([
+                'message' => __("Une erreur s'est produite lors de l'importation des rôles !")
+            ], Response::HTTP_INTERNAL_SERVER_ERROR);
+        }
+    }
+
 
 
     public function show(Role $role)

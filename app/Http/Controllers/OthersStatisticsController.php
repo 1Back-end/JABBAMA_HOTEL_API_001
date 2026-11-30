@@ -1505,50 +1505,64 @@ class OthersStatisticsController extends Controller
             return $combined !== '' ? $combined : null;
         };
 
-        /**
-         * Calcule le ratio (quantité / occurrences) et les parts (%) sur tous les éléments.
-         * Si $negativeRatio = true (menus), le ratio est négatif.
-         */
-        $computeRatioAndShares = function (
+        $resolveOrderKey = function ($row): string {
+            $orderId = $row->order?->id
+                ?? $row->order?->uuid
+                ?? $row->orders_restaurant_uuid
+                ?? $row->order_id
+                ?? null;
+
+            return $orderId !== null ? (string) $orderId : ('row_' . spl_object_id($row));
+        };
+
+        $resolveQty = function ($row): int {
+            return (int) ($row->quantity_exactly ?? 0);
+        };
+
+        $resolveUnitSalePrice = function ($row): float {
+            return (float) ($row->unit_price ?? 0);
+        };
+
+        $resolveUnitProdCost = function ($catalogItem): float {
+            return (float) ($catalogItem->calculated_production_cost ?? 0);
+        };
+
+        $computeMarginRate = function (float $salePrice, float $prodCost): float {
+            return $salePrice > 0
+                ? round((($salePrice - $prodCost) / $salePrice) * 100, 2)
+                : 0.0;
+        };
+
+        $computeMetrics = function (
             int $qty,
             int $timesOrdered,
             float $salePrice,
             float $prodCost,
             int $globalQty,
             float $globalSalePrice,
-            float $globalProdCost,
-            bool $negativeRatio = false
-        ): array {
-            $sign = $negativeRatio ? -1 : 1;
-            $baseRatio = $timesOrdered > 0 ? ($qty / $timesOrdered) : 0;
-            $ratio = round($sign * $baseRatio, 4);
-
-            $quantityShare = $globalQty > 0 ? round(($qty / $globalQty) * 100, 2) : 0;
-            $saleShare = $globalSalePrice > 0 ? round(($salePrice / $globalSalePrice) * 100, 2) : 0;
-            $costShare = $globalProdCost > 0 ? round(($prodCost / $globalProdCost) * 100, 2) : 0;
-
-            // Pourcentage basé sur la part de quantité (ou 0 si aucune donnée), négatif sur les menus
-            $ratioPercentage = $globalQty > 0 ? round($sign * (($qty / $globalQty) * 100), 2) : 0;
+            float $globalProdCost
+        ) use ($computeMarginRate): array {
+            $marginRate = $computeMarginRate($salePrice, $prodCost);
 
             return [
-                'ratio' => $ratio,
-                'ratio_percentage' => $ratioPercentage,
-                'quantity_share_percentage' => $quantityShare,
-                'sale_share_percentage' => $saleShare,
-                'cost_share_percentage' => $costShare,
+                'margin_rate' => $marginRate,
+                'ratio' => $timesOrdered > 0 ? round($qty / $timesOrdered, 4) : 0,
+                'ratio_percentage' => $marginRate,
+                'quantity_share_percentage' => $globalQty > 0 ? round(($qty / $globalQty) * 100, 2) : 0,
+                'sale_share_percentage' => $globalSalePrice > 0 ? round(($salePrice / $globalSalePrice) * 100, 2) : 0,
+                'cost_share_percentage' => $globalProdCost > 0 ? round(($prodCost / $globalProdCost) * 100, 2) : 0,
             ];
         };
 
-        $makeRubriqueBucket = fn(string $key, string $label, bool $negativeRatio = false): array => [
+        $makeRubriqueBucket = fn(string $key, string $label): array => [
             'rubrique' => $key,
             'label' => $label,
-            'negative_ratio' => $negativeRatio,
+            'order_keys' => [],
             'times_ordered' => 0,
             'ordered_quantity' => 0,
             'total_sale_price' => 0.0,
             'total_revenue_loss' => 0.0,
             'total_production_cost' => 0.0,
-            'global_production_cost' => 0.0,
         ];
 
         $freeItems = OrderMenuRestaurantItem::with([
@@ -1559,13 +1573,11 @@ class OthersStatisticsController extends Controller
             ->whereBetween('created_at', [$startDate, $endDate])
             ->whereHas('order', $applyOrderFilters)
             ->when($userId, fn($query) => $query->where('created_by', $userId))
-            ->when($menuUuidFilter, function ($query) use ($menuUuidFilter) {
-                $query->where('menus_restaurant_uuid', $menuUuidFilter);
-            })
+            ->when($menuUuidFilter, fn($query) => $query->where('menus_restaurant_uuid', $menuUuidFilter))
             ->get()
             ->filter(fn($item) => $item->menu !== null);
 
-        $rawFreeDrinks = OrderRestaurantDrink::with([
+        $freeDrinksItems = OrderRestaurantDrink::with([
             'drinkConfig' => fn($query) => $query->withTrashed(),
             'creator' => fn($query) => $query->withTrashed(),
             'order.free_client_for_restaurant',
@@ -1573,53 +1585,30 @@ class OthersStatisticsController extends Controller
             ->whereBetween('created_at', [$startDate, $endDate])
             ->whereHas('order', $applyOrderFilters)
             ->when($userId, fn($query) => $query->where('created_by', $userId))
-            ->when($drinkUuidFilter, function ($query) use ($drinkUuidFilter) {
-                $query->where('drink_restaurant_uuid', $drinkUuidFilter);
-            })
-            ->get();
+            ->when($drinkUuidFilter, fn($query) => $query->where('drink_restaurant_uuid', $drinkUuidFilter))
+            ->get()
+            ->filter(fn($def) => $def->drinkConfig !== null);
 
-        $freeDrinksItems = $rawFreeDrinks->filter(fn($def) => $def->drinkConfig !== null);
+        $globalTotalQty = (int) $freeItems->sum(fn($i) => $resolveQty($i))
+            + (int) $freeDrinksItems->sum(fn($d) => $resolveQty($d));
 
-        // Totaux globaux de référence sur la période
-        $globalTotalQty = (int) $freeItems->sum(fn($i) => (int) ($i->quantity_exactly ?? 0))
-            + (int) $freeDrinksItems->sum(fn($d) => (int) ($d->quantity_exactly ?? 0));
+        $globalTotalSalePrice = (float) $freeItems->sum(fn($item) => $resolveQty($item) * $resolveUnitSalePrice($item))
+            + (float) $freeDrinksItems->sum(fn($drinkItem) => $resolveQty($drinkItem) * $resolveUnitSalePrice($drinkItem));
 
-        $globalTotalTimesOrdered = $freeItems->count() + $freeDrinksItems->count();
+        $globalTotalProdCost = (float) $freeItems->sum(fn($item) => $resolveQty($item) * $resolveUnitProdCost($item->menu))
+            + (float) $freeDrinksItems->sum(fn($drinkItem) => $resolveQty($drinkItem) * $resolveUnitProdCost($drinkItem->drinkConfig));
 
-        $globalTotalSalePrice = (float) $freeItems->sum(function ($item) {
-                $qty = (int) ($item->quantity_exactly ?? 0);
-                $price = (float) ($item->unit_price ?? $item->menu->price ?? $item->menu->sale_price ?? 0);
-                return $qty * $price;
-            }) + (float) $freeDrinksItems->sum(function ($drinkItem) {
-                $qty = (int) ($drinkItem->quantity_exactly ?? 0);
-                $price = (float) ($drinkItem->unit_price ?? $drinkItem->drinkConfig->price ?? $drinkItem->drinkConfig->sale_price ?? 0);
-                return $qty * $price;
-            });
-
-        $globalTotalProdCost = (float) $freeItems->sum(function ($item) {
-                $qty = (int) ($item->quantity_exactly ?? 0);
-                $unitCost = (float) ($item->menu->calculated_production_cost ?? $item->menu->production_cost_final ?? $item->menu->production_cost ?? 0);
-                return $qty * $unitCost;
-            }) + (float) $freeDrinksItems->sum(function ($drinkItem) {
-                $qty = (int) ($drinkItem->quantity_exactly ?? 0);
-                $unitCost = (float) ($drinkItem->drinkConfig->calculated_production_cost ?? $drinkItem->drinkConfig->production_cost_final ?? $drinkItem->drinkConfig->production_cost ?? 0);
-                return $qty * $unitCost;
-            });
-
-        $processedMenus = collect();
         $clientTotalsMap = [];
 
         $registerClientRubrique = function (
             ?string $clientUuid,
             ?string $fullName,
+            string $orderKey,
             string $rubriqueKey,
             string $rubriqueLabel,
-            bool $negativeRatio,
             int $qty,
-            int $timesOrdered,
             float $salePrice,
-            float $productionCost,
-            float $globalProdCost
+            float $productionCost
         ) use (&$clientTotalsMap, $makeRubriqueBucket) {
             $key = $clientUuid ?? '__unknown__';
 
@@ -1627,128 +1616,117 @@ class OthersStatisticsController extends Controller
                 $clientTotalsMap[$key] = [
                     'free_client_uuid' => $clientUuid,
                     'full_name' => $fullName ?: '',
+                    'order_keys' => [],
                     'total_times_ordered' => 0,
                     'total_ordered_quantity' => 0,
                     'total_sale_price' => 0.0,
                     'total_revenue_loss' => 0.0,
                     'total_production_cost' => 0.0,
-                    'global_production_cost' => 0.0,
                     'rubriques_map' => [
-                        'menus' => $makeRubriqueBucket('menus', 'Menus', true),
-                        'complements' => $makeRubriqueBucket('complements', 'Compléments', false),
-                        'hot_drinks' => $makeRubriqueBucket('hot_drinks', 'Boissons chaudes', false),
-                        'drinks' => $makeRubriqueBucket('drinks', 'Boissons', false),
+                        'menus' => $makeRubriqueBucket('menus', 'Menus'),
+                        'complements' => $makeRubriqueBucket('complements', 'Compléments'),
+                        'hot_drinks' => $makeRubriqueBucket('hot_drinks', 'Boissons chaudes'),
+                        'drinks' => $makeRubriqueBucket('drinks', 'Boissons'),
                     ],
                 ];
             } elseif (empty($clientTotalsMap[$key]['full_name']) && !empty($fullName)) {
                 $clientTotalsMap[$key]['full_name'] = $fullName;
             }
 
-            $clientTotalsMap[$key]['total_times_ordered'] += $timesOrdered;
+            $clientTotalsMap[$key]['order_keys'][$orderKey] = true;
+            $clientTotalsMap[$key]['total_times_ordered'] = count($clientTotalsMap[$key]['order_keys']);
             $clientTotalsMap[$key]['total_ordered_quantity'] += $qty;
             $clientTotalsMap[$key]['total_sale_price'] += $salePrice;
             $clientTotalsMap[$key]['total_revenue_loss'] += $salePrice;
             $clientTotalsMap[$key]['total_production_cost'] += $productionCost;
-            $clientTotalsMap[$key]['global_production_cost'] += $globalProdCost;
-
-            if (!isset($clientTotalsMap[$key]['rubriques_map'][$rubriqueKey])) {
-                $clientTotalsMap[$key]['rubriques_map'][$rubriqueKey] = $makeRubriqueBucket(
-                    $rubriqueKey,
-                    $rubriqueLabel,
-                    $negativeRatio
-                );
-            }
 
             $bucket = &$clientTotalsMap[$key]['rubriques_map'][$rubriqueKey];
-            $bucket['times_ordered'] += $timesOrdered;
+            $bucket['order_keys'][$orderKey] = true;
+            $bucket['times_ordered'] = count($bucket['order_keys']);
             $bucket['ordered_quantity'] += $qty;
             $bucket['total_sale_price'] += $salePrice;
             $bucket['total_revenue_loss'] += $salePrice;
             $bucket['total_production_cost'] += $productionCost;
-            $bucket['global_production_cost'] += $globalProdCost;
         };
 
-        if ($freeItems->isNotEmpty()) {
-            foreach ($freeItems as $item) {
-                $order = $item->order;
-                $freeClient = $order?->free_client_for_restaurant;
-                $clientUuid = $order?->free_client_for_restaurant_uuid;
-                $fullName = $resolveFullName($freeClient);
+        foreach ($freeItems as $item) {
+            $order = $item->order;
+            $qty = $resolveQty($item);
+            $salePrice = $qty * $resolveUnitSalePrice($item);
+            $prodCost = $qty * $resolveUnitProdCost($item->menu);
 
-                $qty = (int) ($item->quantity_exactly ?? 0);
-                $unitSalePrice = (float) ($item->unit_price ?? $item->menu->price ?? $item->menu->sale_price ?? 0);
-                $salePrice = (float) ($qty * $unitSalePrice);
-                $unitProdCost = (float) ($item->menu->calculated_production_cost ?? $item->menu->production_cost_final ?? $item->menu->production_cost ?? 0);
-                $prodCost = (float) ($qty * $unitProdCost);
-                $globalProdCost = (float) ($salePrice - $prodCost);
+            [$rubriqueKey, $rubriqueLabel] = match ($item->menu->type_menu) {
+                \App\Enums\TypeMenu::MENU->value => ['menus', 'Menus'],
+                \App\Enums\TypeMenu::COMPLEMENT->value => ['complements', 'Compléments'],
+                \App\Enums\TypeMenu::HOT_DRINK->value => ['hot_drinks', 'Boissons chaudes'],
+                default => ['menus', 'Menus'],
+            };
 
-                [$rubriqueKey, $rubriqueLabel, $negativeRatio] = match ($item->menu->type_menu) {
-                    \App\Enums\TypeMenu::MENU->value => ['menus', 'Menus', true],
-                    \App\Enums\TypeMenu::COMPLEMENT->value => ['complements', 'Compléments', false],
-                    \App\Enums\TypeMenu::HOT_DRINK->value => ['hot_drinks', 'Boissons chaudes', false],
-                    default => ['menus', 'Menus', true],
-                };
+            $registerClientRubrique(
+                $order?->free_client_for_restaurant_uuid,
+                $resolveFullName($order?->free_client_for_restaurant),
+                $resolveOrderKey($item),
+                $rubriqueKey,
+                $rubriqueLabel,
+                $qty,
+                $salePrice,
+                $prodCost
+            );
+        }
 
-                $registerClientRubrique(
-                    $clientUuid,
-                    $fullName,
-                    $rubriqueKey,
-                    $rubriqueLabel,
-                    $negativeRatio,
-                    $qty,
-                    1,
-                    $salePrice,
-                    $prodCost,
-                    $globalProdCost
-                );
-            }
+        foreach ($freeDrinksItems as $drinkItem) {
+            $order = $drinkItem->order;
+            $qty = $resolveQty($drinkItem);
+            $salePrice = $qty * $resolveUnitSalePrice($drinkItem);
+            $prodCost = $qty * $resolveUnitProdCost($drinkItem->drinkConfig);
 
-            $processedMenus = $freeItems->groupBy('menus_restaurant_uuid')->map(function ($group) use (
+            $registerClientRubrique(
+                $order?->free_client_for_restaurant_uuid,
+                $resolveFullName($order?->free_client_for_restaurant),
+                $resolveOrderKey($drinkItem),
+                'drinks',
+                'Boissons',
+                $qty,
+                $salePrice,
+                $prodCost
+            );
+        }
+
+        $processedMenus = $freeItems->isNotEmpty()
+            ? $freeItems->groupBy('menus_restaurant_uuid')->map(function ($group) use (
                 $resolveFullName,
-                $computeRatioAndShares,
+                $resolveOrderKey,
+                $resolveQty,
+                $resolveUnitSalePrice,
+                $resolveUnitProdCost,
+                $computeMetrics,
                 $globalTotalQty,
                 $globalTotalSalePrice,
                 $globalTotalProdCost
             ) {
                 $first = $group->first();
-                $menuUuid = $first->menus_restaurant_uuid;
                 $menu = $first->menu;
                 $user = $first->creator;
-                $freeClient = $first->order?->free_client_for_restaurant;
 
-                $totalQuantity = (int) $group->sum('quantity_exactly');
-                $unitSalePrice = (float) ($first->unit_price ?? $menu->price ?? $menu->sale_price ?? 0);
-                $totalSalePrice = (float) $group->sum(function ($item) use ($menu) {
-                    $price = (float) ($item->unit_price ?? $menu->price ?? $menu->sale_price ?? 0);
-                    return (int) ($item->quantity_exactly ?? 0) * $price;
-                });
-                $totalTimesOrdered = $group->count();
+                $totalQuantity = (int) $group->sum(fn($item) => $resolveQty($item));
+                $unitSalePrice = $resolveUnitSalePrice($first);
+                $totalSalePrice = (float) $group->sum(fn($item) => $resolveQty($item) * $resolveUnitSalePrice($item));
+                $distinctOrders = $group->map(fn($item) => $resolveOrderKey($item))->unique()->count();
+                $totalTimesOrdered = $distinctOrders > 0 ? $distinctOrders : $group->count();
 
-                $calculatedProductionCost = (float) ($menu->calculated_production_cost ?? $menu->production_cost_final ?? $menu->production_cost ?? 0);
-                $totalProductionCost = (float) ($totalQuantity * $calculatedProductionCost);
-                $globalProductionCost = (float) ($totalSalePrice - $totalProductionCost);
-
-                $isMenu = $menu->type_menu === \App\Enums\TypeMenu::MENU->value;
-                $metrics = $computeRatioAndShares(
-                    $totalQuantity,
-                    $totalTimesOrdered,
-                    $totalSalePrice,
-                    $totalProductionCost,
-                    $globalTotalQty,
-                    $globalTotalSalePrice,
-                    $globalTotalProdCost,
-                    $isMenu
-                );
+                $calculatedProductionCost = $resolveUnitProdCost($menu);
+                $totalProductionCost = $totalQuantity * $calculatedProductionCost;
+                $metrics = $computeMetrics($totalQuantity, $totalTimesOrdered, $totalSalePrice, $totalProductionCost, $globalTotalQty, $globalTotalSalePrice, $globalTotalProdCost);
 
                 return [
-                    'uuid' => $menuUuid,
+                    'uuid' => $first->menus_restaurant_uuid,
                     'name' => $menu->name,
                     'code' => $menu->code,
                     'type_menu' => $menu->type_menu,
                     'unit_price' => round($unitSalePrice, 2),
                     'total_sale_price' => round($totalSalePrice, 2),
                     'free_client_uuid' => $first->order?->free_client_for_restaurant_uuid,
-                    'free_client_full_name' => $resolveFullName($freeClient),
+                    'free_client_full_name' => $resolveFullName($first->order?->free_client_for_restaurant),
                     'user_id' => $user?->id ?? $first->created_by,
                     'user_name' => $user?->nom_utilisateur ?? 'Inconnu',
                     'total_times_ordered' => $totalTimesOrdered,
@@ -1756,94 +1734,55 @@ class OthersStatisticsController extends Controller
                     'total_revenue_loss' => round($totalSalePrice, 2),
                     'calculated_production_cost' => round($calculatedProductionCost, 2),
                     'total_production_cost' => round($totalProductionCost, 2),
-                    'global_production_cost' => round($globalProductionCost, 2),
+                    'global_production_cost' => $metrics['margin_rate'],
+                    'margin_rate' => $metrics['margin_rate'],
                     'ratio' => $metrics['ratio'],
                     'ratio_percentage' => $metrics['ratio_percentage'],
                     'quantity_share_percentage' => $metrics['quantity_share_percentage'],
                     'sale_share_percentage' => $metrics['sale_share_percentage'],
                     'cost_share_percentage' => $metrics['cost_share_percentage'],
                 ];
-            });
-        }
+            })
+            : collect();
 
         $topMenus = $processedMenus->filter(fn($item) => $item['type_menu'] === \App\Enums\TypeMenu::MENU->value)->sortByDesc('total_ordered_quantity')->values();
         $topComplements = $processedMenus->filter(fn($item) => $item['type_menu'] === \App\Enums\TypeMenu::COMPLEMENT->value)->sortByDesc('total_ordered_quantity')->values();
         $topDrinks = $processedMenus->filter(fn($item) => $item['type_menu'] === \App\Enums\TypeMenu::HOT_DRINK->value)->sortByDesc('total_ordered_quantity')->values();
 
-        $topOthersMenu = collect();
-
-        if ($freeDrinksItems->isNotEmpty()) {
-            foreach ($freeDrinksItems as $drinkItem) {
-                $order = $drinkItem->order;
-                $freeClient = $order?->free_client_for_restaurant;
-                $clientUuid = $order?->free_client_for_restaurant_uuid;
-                $fullName = $resolveFullName($freeClient);
-
-                $qty = (int) ($drinkItem->quantity_exactly ?? 0);
-                $unitSalePrice = (float) ($drinkItem->unit_price ?? $drinkItem->drinkConfig->price ?? $drinkItem->drinkConfig->sale_price ?? 0);
-                $salePrice = (float) ($qty * $unitSalePrice);
-                $unitProdCost = (float) ($drinkItem->drinkConfig->calculated_production_cost ?? $drinkItem->drinkConfig->production_cost_final ?? $drinkItem->drinkConfig->production_cost ?? 0);
-                $prodCost = (float) ($qty * $unitProdCost);
-                $globalProdCost = (float) ($salePrice - $prodCost);
-
-                $registerClientRubrique(
-                    $clientUuid,
-                    $fullName,
-                    'drinks',
-                    'Boissons',
-                    false,
-                    $qty,
-                    1,
-                    $salePrice,
-                    $prodCost,
-                    $globalProdCost
-                );
-            }
-
-            $topOthersMenu = $freeDrinksItems->groupBy('drink_restaurant_uuid')->map(function ($group) use (
+        $topOthersMenu = $freeDrinksItems->isNotEmpty()
+            ? $freeDrinksItems->groupBy('drink_restaurant_uuid')->map(function ($group) use (
                 $resolveFullName,
-                $computeRatioAndShares,
+                $resolveOrderKey,
+                $resolveQty,
+                $resolveUnitSalePrice,
+                $resolveUnitProdCost,
+                $computeMetrics,
                 $globalTotalQty,
                 $globalTotalSalePrice,
                 $globalTotalProdCost
             ) {
                 $first = $group->first();
-                $drinkUuid = $first->drink_restaurant_uuid;
                 $drinkConfig = $first->drinkConfig;
                 $user = $first->creator;
-                $freeClient = $first->order?->free_client_for_restaurant;
 
-                $totalQuantity = (int) $group->sum('quantity_exactly');
-                $unitSalePrice = (float) ($first->unit_price ?? $drinkConfig->price ?? $drinkConfig->sale_price ?? 0);
-                $totalSalePrice = (float) $group->sum(function ($def) use ($drinkConfig) {
-                    $price = (float) ($def->unit_price ?? $drinkConfig->price ?? $drinkConfig->sale_price ?? 0);
-                    return (int) ($def->quantity_exactly ?? 0) * $price;
-                });
-                $totalTimesOrdered = $group->count();
+                $totalQuantity = (int) $group->sum(fn($def) => $resolveQty($def));
+                $unitSalePrice = $resolveUnitSalePrice($first);
+                $totalSalePrice = (float) $group->sum(fn($def) => $resolveQty($def) * $resolveUnitSalePrice($def));
+                $distinctOrders = $group->map(fn($def) => $resolveOrderKey($def))->unique()->count();
+                $totalTimesOrdered = $distinctOrders > 0 ? $distinctOrders : $group->count();
 
-                $calculatedProductionCost = (float) ($drinkConfig->calculated_production_cost ?? $drinkConfig->production_cost_final ?? $drinkConfig->production_cost ?? 0);
-                $totalProductionCost = (float) ($totalQuantity * $calculatedProductionCost);
-                $globalProductionCost = (float) ($totalSalePrice - $totalProductionCost);
-
-                $metrics = $computeRatioAndShares(
-                    $totalQuantity,
-                    $totalTimesOrdered,
-                    $totalSalePrice,
-                    $totalProductionCost,
-                    $globalTotalQty,
-                    $globalTotalSalePrice,
-                    $globalTotalProdCost,
-                    false
-                );
+                $calculatedProductionCost = $resolveUnitProdCost($drinkConfig);
+                $totalProductionCost = $totalQuantity * $calculatedProductionCost;
+                $metrics = $computeMetrics($totalQuantity, $totalTimesOrdered, $totalSalePrice, $totalProductionCost, $globalTotalQty, $globalTotalSalePrice, $globalTotalProdCost);
 
                 return [
-                    'uuid' => $drinkUuid,
+                    'uuid' => $first->drink_restaurant_uuid,
                     'name' => $drinkConfig->display_name,
                     'code' => null,
                     'unit_price' => round($unitSalePrice, 2),
                     'total_sale_price' => round($totalSalePrice, 2),
                     'free_client_uuid' => $first->order?->free_client_for_restaurant_uuid,
-                    'free_client_full_name' => $resolveFullName($freeClient),
+                    'free_client_full_name' => $resolveFullName($first->order?->free_client_for_restaurant),
                     'user_id' => $user?->id ?? $first->created_by,
                     'user_name' => $user?->nom_utilisateur ?? 'Inconnu',
                     'total_times_ordered' => $totalTimesOrdered,
@@ -1851,57 +1790,45 @@ class OthersStatisticsController extends Controller
                     'total_revenue_loss' => round($totalSalePrice, 2),
                     'calculated_production_cost' => round($calculatedProductionCost, 2),
                     'total_production_cost' => round($totalProductionCost, 2),
-                    'global_production_cost' => round($globalProductionCost, 2),
+                    'global_production_cost' => $metrics['margin_rate'],
+                    'margin_rate' => $metrics['margin_rate'],
                     'ratio' => $metrics['ratio'],
                     'ratio_percentage' => $metrics['ratio_percentage'],
                     'quantity_share_percentage' => $metrics['quantity_share_percentage'],
                     'sale_share_percentage' => $metrics['sale_share_percentage'],
                     'cost_share_percentage' => $metrics['cost_share_percentage'],
                 ];
-            })->sortByDesc('total_ordered_quantity')->values();
-        }
+            })->sortByDesc('total_ordered_quantity')->values()
+            : collect();
 
         $freeClientsSummary = collect($clientTotalsMap)->map(function ($entry) use (
-            $computeRatioAndShares,
+            $computeMetrics,
             $globalTotalQty,
             $globalTotalSalePrice,
             $globalTotalProdCost
         ) {
             $qty = (int) $entry['total_ordered_quantity'];
             $times = (int) $entry['total_times_ordered'];
-            $totalClientSalePrice = (float) $entry['total_sale_price'];
-            $totalClientProdCost = (float) $entry['total_production_cost'];
+            $salePrice = (float) $entry['total_sale_price'];
+            $prodCost = (float) $entry['total_production_cost'];
 
-            $rubriques = collect($entry['rubriques_map'])->map(function ($bucket) use (
-                $qty,
-                $totalClientSalePrice,
-                $totalClientProdCost,
-                $computeRatioAndShares
-            ) {
+            $rubriques = collect($entry['rubriques_map'])->map(function ($bucket) use ($qty, $salePrice, $prodCost, $computeMetrics) {
                 $bQty = (int) $bucket['ordered_quantity'];
                 $bTimes = (int) $bucket['times_ordered'];
-                $isNegative = !empty($bucket['negative_ratio']);
-
-                $metrics = $computeRatioAndShares(
-                    $bQty,
-                    $bTimes,
-                    (float) $bucket['total_sale_price'],
-                    (float) $bucket['total_production_cost'],
-                    $qty,
-                    $totalClientSalePrice,
-                    $totalClientProdCost,
-                    $isNegative
-                );
+                $bSalePrice = (float) $bucket['total_sale_price'];
+                $bProdCost = (float) $bucket['total_production_cost'];
+                $metrics = $computeMetrics($bQty, $bTimes, $bSalePrice, $bProdCost, $qty, $salePrice, $prodCost);
 
                 return [
                     'rubrique' => $bucket['rubrique'],
                     'label' => $bucket['label'],
                     'times_ordered' => $bTimes,
                     'ordered_quantity' => $bQty,
-                    'total_sale_price' => round($bucket['total_sale_price'], 2),
+                    'total_sale_price' => round($bSalePrice, 2),
                     'total_revenue_loss' => round($bucket['total_revenue_loss'], 2),
-                    'total_production_cost' => round($bucket['total_production_cost'], 2),
-                    'global_production_cost' => round($bucket['global_production_cost'], 2),
+                    'total_production_cost' => round($bProdCost, 2),
+                    'global_production_cost' => $metrics['margin_rate'],
+                    'margin_rate' => $metrics['margin_rate'],
                     'ratio' => $metrics['ratio'],
                     'ratio_percentage' => $metrics['ratio_percentage'],
                     'quantity_share_percentage' => $metrics['quantity_share_percentage'],
@@ -1910,26 +1837,18 @@ class OthersStatisticsController extends Controller
                 ];
             })->values();
 
-            $clientMetrics = $computeRatioAndShares(
-                $qty,
-                $times,
-                $totalClientSalePrice,
-                $totalClientProdCost,
-                $globalTotalQty,
-                $globalTotalSalePrice,
-                $globalTotalProdCost,
-                false
-            );
+            $clientMetrics = $computeMetrics($qty, $times, $salePrice, $prodCost, $globalTotalQty, $globalTotalSalePrice, $globalTotalProdCost);
 
             return [
                 'free_client_uuid' => $entry['free_client_uuid'],
                 'full_name' => $entry['full_name'],
                 'total_times_ordered' => $times,
                 'total_ordered_quantity' => $qty,
-                'total_sale_price' => round($entry['total_sale_price'], 2),
+                'total_sale_price' => round($salePrice, 2),
                 'total_revenue_loss' => round($entry['total_revenue_loss'], 2),
-                'total_production_cost' => round($entry['total_production_cost'], 2),
-                'global_production_cost' => round($entry['global_production_cost'], 2),
+                'total_production_cost' => round($prodCost, 2),
+                'global_production_cost' => $clientMetrics['margin_rate'],
+                'margin_rate' => $clientMetrics['margin_rate'],
                 'ratio' => $clientMetrics['ratio'],
                 'ratio_percentage' => $clientMetrics['ratio_percentage'],
                 'quantity_share_percentage' => $clientMetrics['quantity_share_percentage'],
@@ -1938,6 +1857,23 @@ class OthersStatisticsController extends Controller
                 'rubriques' => $rubriques,
             ];
         })->sortByDesc('total_production_cost')->values();
+
+        $clientsTotalOrders = (int) $freeClientsSummary->sum('total_times_ordered');
+        $clientsTotalQuantity = (int) $freeClientsSummary->sum('total_ordered_quantity');
+        $clientsTotalSalePrice = round((float) $freeClientsSummary->sum('total_sale_price'), 2);
+        $clientsTotalProductionCost = round((float) $freeClientsSummary->sum('total_production_cost'), 2);
+        $clientsGlobalMarginRate = $computeMarginRate($clientsTotalSalePrice, $clientsTotalProductionCost);
+
+        $clientsGlobalSummary = [
+            'total_clients' => $freeClientsSummary->count(),
+            'total_times_ordered' => $clientsTotalOrders,
+            'total_ordered_quantity' => $clientsTotalQuantity,
+            'total_sale_price' => $clientsTotalSalePrice,
+            'total_revenue_loss' => $clientsTotalSalePrice,
+            'total_production_cost' => $clientsTotalProductionCost,
+            'margin_rate' => $clientsGlobalMarginRate,
+            'ratio_percentage' => $clientsGlobalMarginRate,
+        ];
 
         $selectedFreeClientCost = $freeClientUuidFilter
             ? ($freeClientsSummary->firstWhere('free_client_uuid', $freeClientUuidFilter) ?? [
@@ -1949,6 +1885,7 @@ class OthersStatisticsController extends Controller
                 'total_revenue_loss' => 0,
                 'total_production_cost' => 0,
                 'global_production_cost' => 0,
+                'margin_rate' => 0,
                 'ratio' => 0,
                 'ratio_percentage' => 0,
                 'quantity_share_percentage' => 0,
@@ -1966,6 +1903,7 @@ class OthersStatisticsController extends Controller
                 'end_date' => $endDate->format('d-m-Y'),
                 'free_client_uuid' => $freeClientUuidFilter,
                 'selected_free_client_cost' => $selectedFreeClientCost,
+                'clients_global_summary' => $clientsGlobalSummary,
                 'free_clients_summary' => $freeClientsSummary,
                 'top_free_menus' => $topMenus,
                 'top_free_complements' => $topComplements,

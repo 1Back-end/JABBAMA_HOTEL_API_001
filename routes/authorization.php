@@ -15,6 +15,7 @@ Route::middleware(['auth:sanctum', 'user.change_password', 'check.permission'])-
         Route::post('/{role}/permissions/{permission}/activate/{activate}', 'activateRoleToPermission');
         Route::post('/{role}/users', 'assignRoleToUser');
         Route::post('/{role}/users/{user}/activate/{activate}', 'activateRoleToUser');
+        Route::post('/import', 'import');
     });
 
     Route::controller(PermissionController::class)->prefix('permissions')->group(function () {
