@@ -436,7 +436,7 @@ class RestaurantExpenseController extends Controller
      * Display a listing of the resource.
      * @permission RestaurantExpenseController::cancel
      * @code BAR, RESTAURANT
-     * @permission_desc Annuler le libéllé d'une dépense
+     * @permission_desc Annuler le libellé d'une dépense
      */
     public function cancel(Request $request, $uuid)
     {

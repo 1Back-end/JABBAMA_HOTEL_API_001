@@ -19,13 +19,37 @@ use Illuminate\Support\Facades\Log;
 class RestaurantDrinkConfigurationController extends Controller
 {
     /**
-     * Display a listing of the resource.
-     * @permission RestaurantDrinkConfigurationController::index
+     * Display a listing of transformable drinks.
+     * @permission RestaurantDrinkConfigurationController::indexTransformable
      * @code BAR
-     * @permission_desc Afficher la liste des boissons prêtes à boire et à préparer
+     * @permission_desc Afficher la liste des boissons à préparer
      */
+    public function indexTransformable() {}
+
+    /**
+     * Display a listing of direct consumption drinks.
+     * @permission RestaurantDrinkConfigurationController::indexFinished
+     * @code BAR
+     * @permission_desc Afficher la liste des boissons prêtes à boire
+     */
+    public function indexFinished() {}
+
     public function index(Request $request)
     {
+        $user = auth()->user() ?? $request->user();
+        $canViewTransformable = $user?->can('RestaurantDrinkConfigurationController::indexTransformable') ?? false;
+        $canViewFinished = $user?->can('RestaurantDrinkConfigurationController::indexFinished') ?? false;
+
+        if (!$canViewTransformable && !$canViewFinished) {
+            return response()->json([
+                'message' => 'Accès non autorisé aux boissons.',
+                'data' => [],
+                'current_page' => 1,
+                'last_page' => 1,
+                'total' => 0,
+            ], 403);
+        }
+
         $perPage = (int) $request->input('limit', 25);
         $page = (int) $request->input('page', 1);
         $search = trim($request->input('search', ''));
@@ -36,6 +60,18 @@ class RestaurantDrinkConfigurationController extends Controller
             'updater',
             'product'
         ])
+            ->where(function ($q) use ($canViewTransformable, $canViewFinished) {
+                if ($canViewTransformable && $canViewFinished) {
+                    $q->where(function ($sub) {
+                        $sub->where('is_transformable_product', true)
+                            ->orWhere('is_finished_product', true);
+                    });
+                } elseif ($canViewTransformable) {
+                    $q->where('is_transformable_product', true);
+                } else {
+                    $q->where('is_finished_product', true);
+                }
+            })
             ->when($request->has('is_active'), function ($query) use ($request) {
                 $query->where(
                     'is_active',
@@ -45,13 +81,21 @@ class RestaurantDrinkConfigurationController extends Controller
                     )
                 );
             })
-            ->when(!empty($status), function ($query) use ($status) {
+            ->when(!empty($status), function ($query) use ($status, $canViewTransformable, $canViewFinished) {
                 switch ($status) {
                     case 'transformable':
-                        $query->where('is_transformable_product', 1);
+                        if ($canViewTransformable) {
+                            $query->where('is_transformable_product', true);
+                        } else {
+                            $query->whereRaw('1 = 0');
+                        }
                         break;
                     case 'finished':
-                        $query->where('is_transformable_product', 0);
+                        if ($canViewFinished) {
+                            $query->where('is_finished_product', true);
+                        } else {
+                            $query->whereRaw('1 = 0');
+                        }
                         break;
                 }
             })
@@ -409,14 +453,35 @@ class RestaurantDrinkConfigurationController extends Controller
     }
 
     /**
-     * Display a listing of the resource.
-     * @permission RestaurantDrinkConfigurationController::show
+     * Display a transformable drink configuration.
+     * @permission RestaurantDrinkConfigurationController::showTransformable
      * @code BAR
-     * @permission_desc Afficher les détails d'une boisson prête à boire et à préparer
+     * @permission_desc Afficher le détail d'une boisson à préparer
      */
+    public function showTransformable() {}
+
+    /**
+     * Display a finished drink configuration.
+     * @permission RestaurantDrinkConfigurationController::showFinished
+     * @code BAR
+     * @permission_desc Afficher le détail d'une boisson prête à boire
+     */
+    public function showFinished() {}
+
     public function show(string $uuid)
     {
         try {
+            $user = auth()->user();
+            $canViewTransformable = $user?->can('RestaurantDrinkConfigurationController::showTransformable') ?? false;
+            $canViewFinished = $user?->can('RestaurantDrinkConfigurationController::showFinished') ?? false;
+
+            if (!$canViewTransformable && !$canViewFinished) {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => 'Accès non autorisé à cette configuration.',
+                ], 403);
+            }
+
             $config = RestaurantDrinkConfiguration::with([
                 'creator',
                 'updater',
@@ -426,15 +491,33 @@ class RestaurantDrinkConfigurationController extends Controller
                 'composition.warehouse'
             ])->findOrFail($uuid);
 
+            $isTransformable = (bool) $config->is_transformable_product;
+            $isFinished = (bool) $config->is_finished_product;
+
+            $isAuthorizedForItem = ($isTransformable && $canViewTransformable)
+                || ($isFinished && $canViewFinished);
+
+            if (!$isAuthorizedForItem) {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => 'Vous n\'avez pas la permission de consulter ce type de boisson.',
+                ], 403);
+            }
+
             return response()->json([
                 'status' => 'success',
                 'config' => $config
             ]);
+        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException $e) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Configuration introuvable.'
+            ], 404);
         } catch (\Exception $e) {
             return response()->json([
                 'status' => 'error',
-                'message' => 'Configuration introuvable : ' . $e->getMessage()
-            ], 404);
+                'message' => 'Erreur lors de la récupération : ' . $e->getMessage()
+            ], 500);
         }
     }
 
