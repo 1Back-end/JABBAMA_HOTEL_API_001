@@ -651,59 +651,84 @@ class ProductController extends Controller
 
             $warehouses = Warehouse::whereIn('uuid', $warehouse_uuids)->get();
 
-            $supplies = SupplyItem::whereHas('supply', function ($q) use ($end_date, $warehouse_uuids) {
-                $q->whereIn('status', [SupplyStatus::VALIDATED, SupplyStatus::PARTIALLY_VALIDATED])
-                    ->where('supply_date', '<=', $end_date)
-                    ->where('type', '!=', 'internal')
-                    ->whereIn('warehouse_uuid', $warehouse_uuids);
-            })
-                ->select('product_uuid', DB::raw('SUM(quantity_supplied) as total'))
-                ->groupBy('product_uuid')
-                ->pluck('total', 'product_uuid');
-
-            $adjustments = StockAdjustmentItem::whereHas('adjustment', function ($q) use ($warehouse_uuids, $end_date) {
-                $q->whereIn('warehouse_uuid', $warehouse_uuids)
-                    ->where('status', StocksAdjustmentStatus::VALIDATED->value)
-                    ->where('created_at', '<=', $end_date);
-            })
-                ->join('stock_adjustments as adjustments', 'stock_adjustments_items.stock_adjustment_uuid', '=', 'adjustments.uuid')
-                ->select('stock_adjustments_items.product_uuid', 'adjustments.action', DB::raw('SUM(stock_adjustments_items.quantity) as total'))
-                ->groupBy('stock_adjustments_items.product_uuid', 'adjustments.action')
+            // Approvisionnements externes par entrepôt et produit
+            $supplies = SupplyItem::join('supplies', 'supply_items.supply_uuid', '=', 'supplies.uuid')
+                ->whereIn('supplies.status', [SupplyStatus::VALIDATED, SupplyStatus::PARTIALLY_VALIDATED])
+                ->where('supplies.supply_date', '<=', $end_date)
+                ->where('supplies.type', 'internal')
+                ->whereIn('supplies.warehouse_uuid', $warehouse_uuids)
+                ->whereNull('supply_items.deleted_at')
+                ->whereNull('supplies.deleted_at')
+                ->select('supplies.warehouse_uuid', 'supply_items.product_uuid', DB::raw('SUM(supply_items.quantity_supplied) as total'))
+                ->groupBy('supplies.warehouse_uuid', 'supply_items.product_uuid')
                 ->get()
-                ->groupBy('product_uuid');
+                ->groupBy('warehouse_uuid')
+                ->map(fn ($rows) => $rows->pluck('total', 'product_uuid'));
 
-            $deductions = StockDeductionItem::whereHas('stockDeduction', function ($q) use ($warehouse_uuids, $end_date) {
-                $q->whereIn('warehouse_uuid', $warehouse_uuids)
-                    ->where('status', StocksDeductionsStatus::VALIDATED->value)
-                    ->where('created_at', '<=', $end_date);
-            })
-                ->select('product_uuid', DB::raw('SUM(quantity) as total'))
-                ->groupBy('product_uuid')
-                ->pluck('total', 'product_uuid');
+            // Approvisionnements internes par entrepôt et produit
+            $internalSupplies = SupplyItem::join('supplies', 'supply_items.supply_uuid', '=', 'supplies.uuid')
+                ->whereIn('supplies.status', [SupplyStatus::VALIDATED, SupplyStatus::PARTIALLY_VALIDATED])
+                ->where('supplies.supply_date', '<=', $end_date)
+                ->where('supplies.type', 'internal')
+                ->whereIn('supplies.warehouse_uuid', $warehouse_uuids)
+                ->whereNull('supply_items.deleted_at')
+                ->whereNull('supplies.deleted_at')
+                ->select('supplies.warehouse_uuid', 'supply_items.product_uuid', DB::raw('SUM(supply_items.quantity_supplied) as total'))
+                ->groupBy('supplies.warehouse_uuid', 'supply_items.product_uuid')
+                ->get()
+                ->groupBy('warehouse_uuid')
+                ->map(fn ($rows) => $rows->pluck('total', 'product_uuid'));
 
+            // Ajustements par entrepôt, produit et action
+            $adjustments = StockAdjustmentItem::join('stock_adjustments as adjustments', 'stock_adjustments_items.stock_adjustment_uuid', '=', 'adjustments.uuid')
+                ->whereIn('adjustments.warehouse_uuid', $warehouse_uuids)
+                ->where('adjustments.status', StocksAdjustmentStatus::VALIDATED->value)
+                ->where('adjustments.created_at', '<=', $end_date)
+                ->whereNull('stock_adjustments_items.deleted_at')
+                ->whereNull('adjustments.deleted_at')
+                ->select(
+                    'adjustments.warehouse_uuid',
+                    'stock_adjustments_items.product_uuid',
+                    'adjustments.action',
+                    DB::raw('SUM(stock_adjustments_items.quantity) as total')
+                )
+                ->groupBy('adjustments.warehouse_uuid', 'stock_adjustments_items.product_uuid', 'adjustments.action')
+                ->get()
+                ->groupBy('warehouse_uuid')
+                ->map(fn ($rows) => $rows->groupBy('product_uuid'));
+
+            // Déductions par entrepôt et produit
+            $deductions = StockDeductionItem::join('stocks_deductions', 'stocks_deductions_items.stocks_deduction_uuid', '=', 'stocks_deductions.uuid')
+                ->whereIn('stocks_deductions.warehouse_uuid', $warehouse_uuids)
+                ->where('stocks_deductions.status', StocksDeductionsStatus::VALIDATED->value)
+                ->where('stocks_deductions.created_at', '<=', $end_date)
+                ->whereNull('stocks_deductions_items.deleted_at')
+                ->whereNull('stocks_deductions.deleted_at')
+                ->select('stocks_deductions.warehouse_uuid', 'stocks_deductions_items.product_uuid', DB::raw('SUM(stocks_deductions_items.quantity) as total'))
+                ->groupBy('stocks_deductions.warehouse_uuid', 'stocks_deductions_items.product_uuid')
+                ->get()
+                ->groupBy('warehouse_uuid')
+                ->map(fn ($rows) => $rows->pluck('total', 'product_uuid'));
+
+            // Ventes par entrepôt et produit
             $sales = VirtualOrderMenuRestaurant::whereIn('warehouse_uuid', $warehouse_uuids)
                 ->where('status', MenuOrderStatus::DELIVERED->value)
                 ->where('created_at', '<=', $end_date)
-                ->select('product_uuid', DB::raw('SUM(quantity_reserved) as total'))
-                ->groupBy('product_uuid')
-                ->pluck('total', 'product_uuid');
+                ->select('warehouse_uuid', 'product_uuid', DB::raw('SUM(quantity_reserved) as total'))
+                ->groupBy('warehouse_uuid', 'product_uuid')
+                ->get()
+                ->groupBy('warehouse_uuid')
+                ->map(fn ($rows) => $rows->pluck('total', 'product_uuid'));
 
+            // Compléments par entrepôt et produit
             $complements = ComplementVirtualTemp::whereIn('warehouse_uuid', $warehouse_uuids)
                 ->where('status', MenuOrderStatus::DELIVERED->value)
                 ->where('created_at', '<=', $end_date)
-                ->select('product_uuid', DB::raw('SUM(menu_quantity) as total'))
-                ->groupBy('product_uuid')
-                ->pluck('total', 'product_uuid');
-
-            $internalTransfersOut = SupplyItem::whereHas('supply', function ($q) use ($end_date, $warehouse_uuids) {
-                $q->whereIn('status', [SupplyStatus::VALIDATED, SupplyStatus::PARTIALLY_VALIDATED])
-                    ->where('supply_date', '<=', $end_date)
-                    ->where('type', 'internal')
-                    ->whereIn('warehouse_uuid', $warehouse_uuids);
-            })
-                ->select('product_uuid', DB::raw('SUM(quantity_supplied) as total'))
-                ->groupBy('product_uuid')
-                ->pluck('total', 'product_uuid');
+                ->select('warehouse_uuid', 'product_uuid', DB::raw('SUM(menu_quantity) as total'))
+                ->groupBy('warehouse_uuid', 'product_uuid')
+                ->get()
+                ->groupBy('warehouse_uuid')
+                ->map(fn ($rows) => $rows->pluck('total', 'product_uuid'));
 
             $all_products = Product::with(['unitMeasure', 'category'])
                 ->when($warehouse_uuid !== 'all', function ($query) use ($warehouse_uuids) {
@@ -722,40 +747,51 @@ class ProductController extends Controller
             $inventories_by_warehouse = $warehouses->map(function ($wh) use (
                 $all_products,
                 $supplies,
+                $internalSupplies,
                 $adjustments,
                 $deductions,
                 $sales,
-                $complements,
-                $internalTransfersOut
+                $complements
             ) {
+                $whUuid = $wh->uuid;
                 $isPrimary = (bool) ($wh->is_primary ?? false);
 
+                $whSupplies         = $supplies->get($whUuid, collect());
+                $whInternalSupplies = $internalSupplies->get($whUuid, collect());
+                $whAdjustments      = $adjustments->get($whUuid, collect());
+                $whDeductions       = $deductions->get($whUuid, collect());
+                $whSales            = $sales->get($whUuid, collect());
+                $whComplements      = $complements->get($whUuid, collect());
+
                 $productPoints = $all_products->map(function ($product) use (
+                    $wh,
                     $isPrimary,
-                    $supplies,
-                    $adjustments,
-                    $deductions,
-                    $sales,
-                    $complements,
-                    $internalTransfersOut
+                    $whSupplies,
+                    $whInternalSupplies,
+                    $whAdjustments,
+                    $whDeductions,
+                    $whSales,
+                    $whComplements
                 ) {
                     $uuid = $product->uuid;
 
-                    $prodDeducted         = (float) $deductions->get($uuid, 0);
-                    $prodSales            = (float) $sales->get($uuid, 0);
-                    $prodComplements      = (float) $complements->get($uuid, 0);
-                    $prodInternal         = (float) $internalTransfersOut->get($uuid, 0);
-                    $prodExternalSupplies = (float) $supplies->get($uuid, 0);
+                    $prodDeducted         = (float) $whDeductions->get($uuid, 0);
+                    $prodSales            = (float) $whSales->get($uuid, 0);
+                    $prodComplements      = (float) $whComplements->get($uuid, 0);
+                    $prodInternal         = (float) $whInternalSupplies->get($uuid, 0);
+                    $prodExternalSupplies = (float) $whSupplies->get($uuid, 0);
 
-                    $prodAdjusts  = $adjustments->get($uuid, collect());
+                    $prodAdjusts  = $whAdjustments->get($uuid, collect());
                     $prodAdjPlus  = (float) $prodAdjusts->where('action', StockAdjustmentAction::AJUSTEMENT_PLUS->value)->sum('total');
                     $prodAdjMinus = (float) $prodAdjusts->where('action', StockAdjustmentAction::AJUSTEMENT_MOINS->value)->sum('total');
                     $prodAvaries  = (float) $prodAdjusts->where('action', StockAdjustmentAction::AVARIE->value)->sum('total');
 
                     if ($isPrimary) {
+                        // Entrepôt principal : approvisionnements internes retirés du stock
                         $totalIn  = $prodExternalSupplies + $prodAdjPlus;
                         $totalOut = $prodInternal + $prodAdjMinus + $prodAvaries + $prodDeducted + $prodSales + $prodComplements;
                     } else {
+                        // Autres entrepôts : approvisionnements internes ajoutés au stock
                         $totalIn  = $prodInternal + $prodAdjPlus;
                         $totalOut = $prodAdjMinus + $prodAvaries + $prodDeducted + $prodSales + $prodComplements;
                     }

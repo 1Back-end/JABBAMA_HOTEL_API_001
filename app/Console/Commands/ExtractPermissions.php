@@ -18,6 +18,7 @@ class ExtractPermissions extends Command
 
 
     protected array $manualPermissions = [
+
         'view_stock_deductions_notification_draft' => [
             'description' => 'Afficher les notifications de déductions de stocks en brouillon',
             'category' => 'Notifications fonctionnelles de déductions de stocks',

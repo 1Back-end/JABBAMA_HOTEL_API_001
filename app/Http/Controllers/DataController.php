@@ -31,6 +31,8 @@ class DataController extends Controller
                     'items.complements.complement',
                     'payment.regulations.method',
                     'drinks.drinkConfig.product',
+                    'free_client_for_restaurant:uuid,full_name',
+                    'partners_restaurant:uuid,full_name',
                 ])
                 ->get();
 
@@ -108,6 +110,10 @@ class DataController extends Controller
                 $roomServiceQuantity = (int) ($order->quantity_for_room_service ?? 0);
                 $roomServiceUnitPrice = (int) ($order->price_for_room_service ?? 0);
 
+                $clientName =$order->full_name_for_client_free
+                    ?: ($order->free_client_for_restaurant?->full_name
+                        ?: ($order->partners_restaurant?->full_name ?? ''));
+
                 $formattedItems = $order->items
                     ->filter(fn($item) => $item->menu && !$item->menu->is_generated_from_complement)
                     ->map(fn($item) => [
@@ -141,6 +147,7 @@ class DataController extends Controller
                     'code_facture' => $order->code,
                     'no_table' => $order->restaurantTable->table_number ?? '',
                     'chambre' => $order->restaurant_room->rooms_number ?? '',
+                    'client_name' => $clientName,
                     'payment_mode' => $order->status_payment_label ?? '',
                     'regulation_status' => $order->status_payment_label,
                     'payment_status' => $order->regulation_status,
@@ -167,6 +174,7 @@ class DataController extends Controller
                     $debiteursOrders[] = [
                         'uuid' => $order->uuid,
                         'code_facture' => $order->code,
+
                         'no_table' => $order->restaurantTable->table_number ?? '',
                         'chambre' => $order->restaurant_room->rooms_number ?? '',
                         'sales_category' => $categoryName,
