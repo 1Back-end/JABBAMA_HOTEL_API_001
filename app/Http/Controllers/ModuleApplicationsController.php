@@ -13,7 +13,6 @@ class ModuleApplicationsController extends Controller
     public function index(Request $request)
     {
         $auth = auth()->user();
-        $roleIds = $auth->roles->pluck('id');
 
         $perPage = $request->input('limit', 5);
         $page = $request->input('page', 1);
@@ -44,16 +43,6 @@ class ModuleApplicationsController extends Controller
                 'is_active',
                 $request->input('is_active') === 'true'
             );
-        }
-        if (
-            !$auth->is_super_admin
-        ) {
-
-            if ($auth->can('view_role_related_data')) {
-                $query->whereHas('creator.roles', function ($qr) use ($roleIds) {
-                    $qr->whereIn('roles.id', $roleIds);
-                });
-            }
         }
         if ($search = trim($request->input('search'))) {
 

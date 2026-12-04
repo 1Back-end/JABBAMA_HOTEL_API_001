@@ -555,8 +555,6 @@ class NotificationController extends Controller
             ->pluck('warehouses.uuid');
     }
 
-// --- Notifications standards / commandes / stocks (PurchaseOrderNotification) ---
-
     public function markAsRead(string $uuid)
     {
         $user = $this->authenticatedUser();
@@ -564,13 +562,8 @@ class NotificationController extends Controller
             return response()->json(['message' => 'Non authentifié.'], 401);
         }
 
-        $warehouseUuids = $this->assignedWarehouseUuids($user);
-
-        $notification = PurchaseOrderNotification::query()
+        $notification = OrderNotification::query()
             ->where('uuid', $uuid)
-            ->when($warehouseUuids->isNotEmpty(), function ($q) use ($warehouseUuids) {
-                $q->whereIn('warehouse_uuid', $warehouseUuids);
-            })
             ->first();
 
         if (!$notification) {
@@ -597,14 +590,8 @@ class NotificationController extends Controller
         if (!$user) {
             return response()->json(['message' => 'Non authentifié.'], 401);
         }
-
-        $warehouseUuids = $this->assignedWarehouseUuids($user);
-
-        $updatedCount = PurchaseOrderNotification::query()
+        $updatedCount = OrderNotification::query()
             ->where('is_read', false)
-            ->when($warehouseUuids->isNotEmpty(), function ($q) use ($warehouseUuids) {
-                $q->whereIn('warehouse_uuid', $warehouseUuids);
-            })
             ->update([
                 'is_read'    => true,
                 'read_at'    => now(),
@@ -625,13 +612,8 @@ class NotificationController extends Controller
             return response()->json(['message' => 'Non authentifié.'], 401);
         }
 
-        $warehouseUuids = $this->assignedWarehouseUuids($user);
-
         $notification = PurchaseOrderNotification::query()
             ->where('uuid', $uuid)
-            ->when($warehouseUuids->isNotEmpty(), function ($q) use ($warehouseUuids) {
-                $q->whereIn('warehouse_uuid', $warehouseUuids);
-            })
             ->first();
 
         if (!$notification) {
@@ -661,13 +643,8 @@ class NotificationController extends Controller
             return response()->json(['message' => 'Non authentifié.'], 401);
         }
 
-        $warehouseUuids = $this->assignedWarehouseUuids($user);
-
         $updatedCount = PurchaseOrderNotification::query()
             ->where('is_read', false)
-            ->when($warehouseUuids->isNotEmpty(), function ($q) use ($warehouseUuids) {
-                $q->whereIn('warehouse_uuid', $warehouseUuids);
-            })
             ->update([
                 'is_read'    => true,
                 'read_at'    => now(),
@@ -688,13 +665,8 @@ class NotificationController extends Controller
             return response()->json(['message' => 'Non authentifié.'], 401);
         }
 
-        $warehouseUuids = $this->assignedWarehouseUuids($user);
-
         $notification = PurchaseOrderNotification::query()
             ->where('uuid', $uuid)
-            ->when($warehouseUuids->isNotEmpty(), function ($q) use ($warehouseUuids) {
-                $q->whereIn('warehouse_uuid', $warehouseUuids);
-            })
             ->first();
 
         if (!$notification) {
@@ -724,13 +696,8 @@ class NotificationController extends Controller
             return response()->json(['message' => 'Non authentifié.'], 401);
         }
 
-        $warehouseUuids = $this->assignedWarehouseUuids($user);
-
         $updatedCount = PurchaseOrderNotification::query()
             ->where('is_read', false)
-            ->when($warehouseUuids->isNotEmpty(), function ($q) use ($warehouseUuids) {
-                $q->whereIn('warehouse_uuid', $warehouseUuids);
-            })
             ->update([
                 'is_read'    => true,
                 'read_at'    => now(),
@@ -748,7 +715,6 @@ class NotificationController extends Controller
         return $this->markAllAsReadPassationNotifications();
     }
 
-// --- Notifications décisionnelles (DecisionalNotification) ---
 
     public function markAsReadNotificationDecisional(string $uuid)
     {
@@ -757,7 +723,7 @@ class NotificationController extends Controller
             return response()->json(['message' => 'Non authentifié.'], 401);
         }
 
-        $notification = DecisionalNotification::query()
+        $notification = NotificationOrderRestaurantForDecisional::query()
             ->where('uuid', $uuid)
             ->first();
 
@@ -786,7 +752,7 @@ class NotificationController extends Controller
             return response()->json(['message' => 'Non authentifié.'], 401);
         }
 
-        $updatedCount = DecisionalNotification::query()
+        $updatedCount = NotificationOrderRestaurantForDecisional::query()
             ->where('is_read', false)
             ->update([
                 'is_read'    => true,

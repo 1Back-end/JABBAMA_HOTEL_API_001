@@ -40,7 +40,6 @@ class SubCategoryController extends Controller
         }
         $sub_category = $query->latest()->paginate($perPage, ['*'], 'page', $page);
 
-        // Réponse JSON
         return response()->json([
             'data'         => $sub_category->items(),
             'current_page' => $sub_category->currentPage(),
@@ -75,7 +74,6 @@ class SubCategoryController extends Controller
         try {
             $auth = auth()->user();
 
-            // 🔹 Validation
             $validated = $request->validate([
                 'category_uuid'            => 'required|uuid|exists:categories,uuid',
                 'sub_categories'           => 'required|array|min:1',

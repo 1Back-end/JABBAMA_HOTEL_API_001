@@ -6259,13 +6259,10 @@ class OrderMenuRestaurantController extends Controller
                 $originalQtyToReject = $qtyToReject;
                 $reason = $selection['reason'];
 
-                // 1. Déduction en cascade : d'abord TRANSFERRED, puis IN_PREPARATION
                 $this->deductFromStatus($item, OrderMenuRestaurantItemStatus::TRANSFERRED->value, $qtyToReject);
                 if ($qtyToReject > 0) {
                     $this->deductFromStatus($item, OrderMenuRestaurantItemStatus::IN_PREPARATION->value, $qtyToReject);
                 }
-
-                // 2. Enregistrement du rejet dans la table des statuts
                 $rejectedStatus = $item->statuses()->firstOrCreate(
                     ['status' => OrderMenuRestaurantItemStatus::REJECTED->value],
                     [
@@ -6295,7 +6292,6 @@ class OrderMenuRestaurantController extends Controller
                         'created_by' => $auth->id,
                     ]
                 );
-                // Mise à jour de l'item principal
                 $item->update([
                     'is_rejected' => true,
                     'rejected_by' => $auth->id,
@@ -6382,14 +6378,14 @@ class OrderMenuRestaurantController extends Controller
             $statuses = [];
 
             foreach ($item->statuses as $status) {
-                $key = $status->status; // clé brute, ex: "rejected"
-                $label = OrderMenuRestaurantItemStatus::safeLabel($status->status); // label FR
+                $key = $status->status;
+                $label = OrderMenuRestaurantItemStatus::safeLabel($status->status);
 
                 if (!isset($statuses[$key])) {
                     $statuses[$key] = [
                         'quantity' => 0,
                         'exactly' => 0,
-                        'label' => $label, // ajoute le label français
+                        'label' => $label,
                     ];
                 }
 
@@ -6414,7 +6410,7 @@ class OrderMenuRestaurantController extends Controller
      * Display a listing of the resource.
      * @permission OrderMenuRestaurantController::rejectDrinks
      * @code BAR
-     * @permission_desc Rejetter des boissons déjà servies d'une commande
+     * @permission_desc Rejetter les boissons sélectionnées d'une commande
      */
     public function rejectDrinks(Request $request, $uuid)
     {
@@ -6442,17 +6438,15 @@ class OrderMenuRestaurantController extends Controller
                 $originalQtyToReject = $qtyToReject;
                 $reason = $selection['reason'];
 
-                // 1. 🔥 Déduction cascade (TRANSFERRED → IN_PREPARATION)
                 $this->deductFromDrinkStatus($drink, OrderMenuRestaurantItemStatus::TRANSFERRED->value, $qtyToReject);
 
                 if ($qtyToReject > 0) {
                     $this->deductFromDrinkStatus($drink, OrderMenuRestaurantItemStatus::IN_PREPARATION->value, $qtyToReject);
                 }
 
-                // 2. 🔥 Enregistrement REJECTED
                 $rejectedStatus = $drink->statuses()->firstOrCreate(
                     [
-                        'order_restaurant_drink_uuid' => $drink->uuid, // ⚠️ IMPORTANT
+                        'order_restaurant_drink_uuid' => $drink->uuid,
                         'status' => OrderMenuRestaurantItemStatus::REJECTED->value
                     ],
                     [
@@ -8734,7 +8728,6 @@ class OrderMenuRestaurantController extends Controller
             ], 422);
         }
     }
-
 
 
 

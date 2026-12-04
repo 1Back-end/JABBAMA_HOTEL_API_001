@@ -75,7 +75,7 @@ class SupplierController extends Controller
      * Display a listing of the resource.
      * @permission SupplierController::store
      * @code STOCK
-     * @permission_desc Créer des fournisseurs
+     * @permission_desc Créer un fournisseur
      */
 
     public function store(Request $request)
@@ -136,13 +136,11 @@ class SupplierController extends Controller
         }
     }
 
-
-
     /**
      * Display a listing of the resource.
      * @permission SupplierController::update
      * @code STOCK
-     * @permission_desc Mettre à jour un fournisseur
+     * @permission_desc Modifier un fournisseur
      */
     public function update(Request $request, $uuid)
     {
@@ -277,7 +275,7 @@ class SupplierController extends Controller
      * Display a listing of the resource.
      * @permission SupplierController::export_suppliers
      * @code STOCK
-     * @permission_desc Exporter les fournisseurs au format Excel
+     * @permission_desc Exporter la liste des fournisseurs au format Excel
      */
     public function export_suppliers()
     {

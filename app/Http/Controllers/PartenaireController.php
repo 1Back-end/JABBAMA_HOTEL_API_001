@@ -249,7 +249,6 @@ class PartenaireController extends Controller
     public function index(Request $request)
     {
         $auth = auth()->user();
-        $roleIds = $auth->roles->pluck('id');
         $perPage = $request->input('limit', 25);
         $page = $request->input('page', 1);
 

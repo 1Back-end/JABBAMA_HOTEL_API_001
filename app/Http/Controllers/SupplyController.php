@@ -63,8 +63,6 @@ class SupplyController extends Controller
 
         $perPage = $request->input('limit', 25);
         $page = $request->input('page', 1);
-        $start_date = Carbon::parse($request->input('start_date'))->startOfDay();
-        $end_date = Carbon::parse($request->input('end_date'))->endOfDay();
 
         $query = Supply::with([
             'items.product',

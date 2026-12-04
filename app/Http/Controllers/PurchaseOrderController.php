@@ -333,7 +333,7 @@ class PurchaseOrderController extends Controller
      * Display a listing of the resource.
      * @permission PurchaseOrderController::store
      * @code STOCK
-     * @permission_desc Créer des commandes
+     * @permission_desc Créer une commande
      */
     public function store(Request $request)
     {

@@ -96,7 +96,7 @@ class WarehouseController extends Controller
      * Display a listing of the resource.
      * @permission WarehouseController::store
      * @code STOCK
-     * @permission_desc Créer des entrepôts
+     * @permission_desc Créer un entrepôt
      */
     public function store(Request $request)
     {
@@ -232,7 +232,7 @@ class WarehouseController extends Controller
      * Display a listing of the resource.
      * @permission WarehouseController::update
      * @code STOCK
-     * @permission_desc Modifier des entrepôts
+     * @permission_desc Modifier un entrepôt
      */
     public function update(Request $request, $uuid)
     {
@@ -502,7 +502,7 @@ class WarehouseController extends Controller
      * Display a listing of the resource.
      * @permission WarehouseController::export_warehouses
      * @code STOCK
-     * @permission_desc Exporter la liste des Points / entrepôts
+     * @permission_desc Exporter la liste entrepôts
      */
     public function export_warehouses()
     {

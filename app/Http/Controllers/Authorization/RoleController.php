@@ -34,7 +34,6 @@ class RoleController extends Controller
      */
     public function index(Request $request): JsonResponse
     {
-        $auth = auth()->user();
         $perPage = $request->input('limit', 25);
         $page = $request->input('page', 1);
 
@@ -343,15 +342,6 @@ class RoleController extends Controller
         ]);
     }
 
-    /**
-     * @param Role $role
-     * @param Request $request
-     * @return JsonResponse
-     *
-     * @permission RoleController::assignRoleToUser
-     * @code STOCK, BAR, RESTAURANT
-     * @permission_desc Assigner un rôle à un ou plusieurs utilisateurs
-     */
     public function assignRoleToUser(Role $role, Request $request)
     {
         $request->validate([
@@ -376,7 +366,7 @@ class RoleController extends Controller
      *
      * @permission RoleController::activateRoleToUser
      * @code STOCK, BAR, RESTAURANT
-     * @permission_desc Activate / Désactiver un rôle à un utilisateur
+     * @permission_desc Activer / Désactiver un rôle à un utilisateur
      */
     public function activateRoleToUser(Role $role, User $user, int $activate)
     {

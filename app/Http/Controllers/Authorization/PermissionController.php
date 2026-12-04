@@ -34,7 +34,6 @@ class PermissionController extends Controller
     {
         $perPage = $request->get("per_page");
         $page = $request->get("page");
-        $search = $request->get("search");
 
         $query = Permission::with([
             'roles:id,name',
@@ -180,15 +179,6 @@ class PermissionController extends Controller
         ]);
     }
 
-    /**
-     * @param Permission $permission
-     * @param Request $request
-     * @return JsonResponse
-     *
-     * @permission PermissionController::assignPermissionToUser
-     * @code STOCK, BAR, RESTAURANT
-     * @permission_desc Assigner un rôle à un ou plusieurs utilisateurs
-     */
     public function assignPermissionToUser(Permission $permission, Request $request)
     {
         $request->validate([
