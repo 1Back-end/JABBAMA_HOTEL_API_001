@@ -2,6 +2,7 @@
 
 use App\Http\Middleware\EnsureEmailIsVerified;
 use App\Http\Middleware\NoCache;
+use App\Http\Middleware\ResolveActiveModuleMiddleware;
 use App\Http\Middleware\UserPasswordChangeMiddleware;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -16,7 +17,6 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withSchedule(function ($schedule) {
-
         $schedule->command('restaurant:clean-abandoned')
             ->everyMinute()
             ->withoutOverlapping();
@@ -24,7 +24,6 @@ return Application::configure(basePath: dirname(__DIR__))
             ->everyMinute()
             ->withoutOverlapping();
     })
-
     ->withMiddleware(function (Middleware $middleware) {
         $middleware->statefulApi();
 
@@ -34,24 +33,19 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $middleware->alias([
             'verified' => EnsureEmailIsVerified::class,
-        ]);
-
-        $middleware->alias([
             'Excel' => Maatwebsite\Excel\Facades\Excel::class,
-        ]);
-        $middleware->api([
-            EnsureFrontendRequestsAreStateful::class,
-            NoCache::class,
-        ]);
-
-        $middleware->alias([
             'check.permission' => \App\Http\Middleware\CheckPermission::class,
             'user.change_password' => UserPasswordChangeMiddleware::class,
             'auth.system' => \App\Http\Middleware\AuthSystemMiddleware::class,
             'response.time' => \App\Http\Middleware\ApiResponseTimeMiddleware::class,
             'module.license' => \App\Http\Middleware\CheckModuleLicense::class,
+            'active.module' => ResolveActiveModuleMiddleware::class,
         ]);
 
+        $middleware->api([
+            EnsureFrontendRequestsAreStateful::class,
+            NoCache::class,
+        ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {
 

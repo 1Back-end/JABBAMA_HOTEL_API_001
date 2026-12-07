@@ -5,19 +5,22 @@ namespace App\Models;
 use App\Enums\ConsumptionType;
 use App\Enums\MenuOrderStatus;
 use App\Enums\TypeClientsForPaiment;
+use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Str;
 
 class OrderNotification extends Model
 {
-    use HasFactory;
+    use HasFactory,HasUuids,SoftDeletes;
 
     protected $table = 'order_notifications';
 
     protected $primaryKey = 'uuid';
     public $incrementing = false;
     protected $keyType = 'string';
+    protected static bool $syncingModule = false;
 
     protected $fillable = [
         'uuid',
@@ -30,6 +33,7 @@ class OrderNotification extends Model
         'user_id',
         'is_read',
         'read_at',
+        'module',
     ];
 
     protected $appends = ['status_label'];
@@ -40,11 +44,30 @@ class OrderNotification extends Model
     }
 
 
-    protected static function booted()
+    protected $casts = [
+        'module' => 'array',
+    ];
+
+    protected static function boot()
     {
-        static::creating(function ($model) {
-            $model->uuid = (string) Str::uuid();
+        parent::boot();
+        static::addGlobalScope(new \App\Models\Scopes\ActiveModuleScope());
+
+        static::saving(function (self $order): void {
+            if (static::$syncingModule) {
+                return;
+            }
+
+            static::$syncingModule = true;
+
+            try {
+                app(\App\Services\ModuleLicenseService::class)
+                    ->applyToModel($order, 'module');
+            } finally {
+                static::$syncingModule = false;
+            }
         });
+
     }
 
     // 🔥 relations

@@ -12,6 +12,7 @@ use App\Enums\TypeClientsForPaiment;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 class OrderMenuRestaurant extends Model
@@ -23,6 +24,7 @@ class OrderMenuRestaurant extends Model
     protected $primaryKey = 'uuid';
     public $incrementing = false;
     protected $keyType = 'string';
+    protected static bool $syncingModule = false;
 
 
     protected $fillable = [
@@ -82,7 +84,8 @@ class OrderMenuRestaurant extends Model
         'is_room_service',
         'quantity_for_room_service',
         'room_service_type',
-        'is_used_restaurant_rooms'
+        'is_used_restaurant_rooms',
+        'module',
     ];
 
     /**
@@ -95,6 +98,7 @@ class OrderMenuRestaurant extends Model
         'validated_at'    => 'datetime',
         'cancelled_at'    => 'datetime',
         'order_menu_restaurant_date' => 'datetime',
+        'module' => 'array',
     ];
 
     protected $appends = [
@@ -311,14 +315,33 @@ class OrderMenuRestaurant extends Model
     }
 
 
-    protected static function boot()
+    protected static function boot(): void
     {
         parent::boot();
+        static::addGlobalScope(new \App\Models\Scopes\ActiveModuleScope());
 
-        static::creating(function ($model) {
-            if (!$model->uuid) {
-                $model->uuid = (string) Str::uuid();
-                $model->code = self::generateCode();
+        static::saving(function (self $order): void {
+            if (static::$syncingModule) {
+                return;
+            }
+
+            static::$syncingModule = true;
+
+            try {
+                app(\App\Services\ModuleLicenseService::class)
+                    ->applyToModel($order, 'module');
+            } finally {
+                static::$syncingModule = false;
+            }
+        });
+
+        static::creating(function (self $order): void {
+            if (! $order->uuid) {
+                $order->uuid = (string) Str::uuid();
+            }
+
+            if (! $order->code) {
+                $order->code = static::generateCode();
             }
         });
     }

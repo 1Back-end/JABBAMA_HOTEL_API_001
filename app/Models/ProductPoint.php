@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use DomainException;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Pivot;
@@ -48,10 +49,6 @@ class ProductPoint extends Pivot
         return $this->belongsTo(User::class, 'updated_by', 'id');
     }
 
-
-
-
-
     protected static function boot()
     {
         parent::boot();
@@ -61,6 +58,19 @@ class ProductPoint extends Pivot
                 $model->uuid = (string) Str::uuid();
             }
         });
+
+        static::saving(function (self $model) {
+            $model->preventNegativeStock();
+        });
+    }
+
+    public function preventNegativeStock(): void
+    {
+        if ($this->quantity !== null && (float) $this->quantity < 0) {
+            throw new DomainException(
+                "Stock négatif interdit pour le produit ({$this->produit_uuid}) sur le point ({$this->point_uuid})."
+            );
+        }
     }
 
 }

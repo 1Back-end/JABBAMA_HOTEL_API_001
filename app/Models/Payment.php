@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Concerns\HasUlids;
+use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
@@ -11,11 +12,12 @@ use Illuminate\Support\Str;
 class Payment extends Model
 {
     protected $table = 'payments';
-    use SoftDeletes,HasFactory;
+    use SoftDeletes,HasFactory,HasUuids;
 
     protected $primaryKey = 'uuid';
     public $incrementing = false;
     protected $keyType = 'string';
+    protected static bool $syncingModule = false;
 
     protected $fillable = [
         'uuid',
@@ -28,19 +30,35 @@ class Payment extends Model
         'updated_by',
         'created_at',
         'updated_at',
+        'module',
     ];
 
 
 
+    protected $casts = [
+        'module' => 'array',
+    ];
+
     protected static function boot()
     {
         parent::boot();
+        static::addGlobalScope(new \App\Models\Scopes\ActiveModuleScope());
 
-        static::creating(function ($model) {
-            if (!$model->uuid) {
-                $model->uuid = (string) Str::uuid();
+        static::saving(function (self $order): void {
+            if (static::$syncingModule) {
+                return;
+            }
+
+            static::$syncingModule = true;
+
+            try {
+                app(\App\Services\ModuleLicenseService::class)
+                    ->applyToModel($order, 'module');
+            } finally {
+                static::$syncingModule = false;
             }
         });
+
     }
 
     public function order()

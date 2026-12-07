@@ -16,6 +16,7 @@ class PaymentRegulation extends Model
     protected $primaryKey = 'uuid';
     public $incrementing = false;
     protected $keyType = 'string';
+    protected static bool $syncingModule = false;
 
     protected $fillable = [
         'uuid',
@@ -39,7 +40,8 @@ class PaymentRegulation extends Model
         'created_at',
         'updated_at',
         'slug',
-        'attachment'
+        'attachment',
+        'module',
     ];
 
     protected $appends = ['attachment_image'];
@@ -58,20 +60,34 @@ class PaymentRegulation extends Model
         return $this->morphMany(Medias::class, 'mediable');
     }
 
+    protected $casts = [
+        'status' => PaymentStatus::class,
+        'module' => 'array',
+    ];
+
     protected static function boot()
     {
         parent::boot();
+        static::addGlobalScope(new \App\Models\Scopes\ActiveModuleScope());
 
-        static::creating(function ($model) {
-            if (!$model->uuid) {
-                $model->uuid = (string) Str::uuid();
+        static::saving(function (self $order): void {
+            if (static::$syncingModule) {
+                return;
+            }
+
+            static::$syncingModule = true;
+
+            try {
+                app(\App\Services\ModuleLicenseService::class)
+                    ->applyToModel($order, 'module');
+            } finally {
+                static::$syncingModule = false;
             }
         });
+
     }
 
-    protected $casts = [
-        'status' => PaymentStatus::class,
-    ];
+
 
 
     public function payment()
@@ -156,4 +172,5 @@ class PaymentRegulation extends Model
     {
         return $this->belongsTo(OtherCashIn::class, 'other_cash_in_uuid', 'uuid');
     }
+
 }

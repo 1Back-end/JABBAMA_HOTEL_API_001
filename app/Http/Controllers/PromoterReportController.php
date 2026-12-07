@@ -721,8 +721,7 @@ class PromoterReportController extends Controller
             ? Carbon::createFromFormat('d-m-Y', $request->date)
             : Carbon::yesterday();
 
-        $startOfDay = $parsedDate->copy()->startOfDay()->toDateTimeString();
-        $endOfDay   = $parsedDate->copy()->endOfDay()->toDateTimeString();
+        $endOfDay = $parsedDate->copy()->endOfDay()->toDateTimeString();
 
         $methods = RegulationMethod::where('active', true)->get();
 
@@ -736,7 +735,7 @@ class PromoterReportController extends Controller
             [PdgCategory::AUTRES_DEPENSES->value]
         );
 
-        $regulations = PaymentRegulation::whereBetween('created_at', [$startOfDay, $endOfDay])
+        $regulations = PaymentRegulation::where('created_at', '<=', $endOfDay)
             ->get()
             ->groupBy('regulation_method_uuid');
 
@@ -770,6 +769,7 @@ class PromoterReportController extends Controller
         }
 
         return response()->json([
+            'date'        => $parsedDate->format('d-m-Y'),
             'solde_total' => $soldeGlobalTotal,
             'caisses'     => $details,
         ]);

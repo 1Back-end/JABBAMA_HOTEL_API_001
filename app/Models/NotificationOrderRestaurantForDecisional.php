@@ -19,6 +19,7 @@ class NotificationOrderRestaurantForDecisional extends Model
     public $incrementing = false;
 
     protected $keyType = 'string';
+    protected static bool $syncingModule = false;
 
     protected $fillable = [
         'order_menu_restaurant_uuid',
@@ -28,11 +29,13 @@ class NotificationOrderRestaurantForDecisional extends Model
         'is_read',
         'read_at',
         'updated_by',
+        'module',
     ];
 
     protected $casts = [
         'is_read' => 'boolean',
         'read_at' => 'datetime',
+        'module' => 'array',
     ];
 
     protected $appends = ['status_label'];
@@ -57,6 +60,27 @@ class NotificationOrderRestaurantForDecisional extends Model
             'order_menu_restaurant_uuid',
             'uuid'
         );
+    }
+
+    protected static function boot(): void
+    {
+        parent::boot();
+        static::addGlobalScope(new \App\Models\Scopes\ActiveModuleScope());
+
+        static::saving(function (self $order): void {
+            if (static::$syncingModule) {
+                return;
+            }
+
+            static::$syncingModule = true;
+
+            try {
+                app(\App\Services\ModuleLicenseService::class)
+                    ->applyToModel($order, 'module');
+            } finally {
+                static::$syncingModule = false;
+            }
+        });
     }
 
     public function user()

@@ -78,7 +78,6 @@ class License extends Model
         $entitlements = $this->module_entitlements ?? [];
         $details = [];
 
-        // Définir la langue française pour Carbon (ex: "dans 5 minutes", "il y a 2 jours")
         Carbon::setLocale('fr');
 
         foreach ($entitlements as $entitlement) {

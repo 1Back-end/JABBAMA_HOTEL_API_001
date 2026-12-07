@@ -18,6 +18,7 @@ class OrderMenuRestaurantItem extends Model
     protected $primaryKey = 'uuid';
     public $incrementing = false;
     protected $keyType = 'string';
+    protected static bool $syncingModule = false;
 
     protected $fillable = [
         'uuid',
@@ -69,6 +70,7 @@ class OrderMenuRestaurantItem extends Model
         'snapshot_additional_cost',
         'snapshot_composition_cost',
         'snapshot_complements_cost',
+        'module'
     ];
 
     /**
@@ -82,6 +84,7 @@ class OrderMenuRestaurantItem extends Model
         'is_last_items' => 'boolean',
         'is_new_items' => 'boolean',
         'is_stock_deducted' => 'boolean',
+        'module' => 'array',
 
     ];
 
@@ -111,13 +114,29 @@ class OrderMenuRestaurantItem extends Model
     {
         parent::boot();
 
+        static::addGlobalScope(new \App\Models\Scopes\ActiveModuleScope());
+
         static::creating(function ($model) {
             if (!$model->uuid) {
-                $model->uuid = (string) Str::uuid();
+                $model->uuid = (string) \Str::uuid();
             }
         });
-        static::saving(function ($model) {
+
+        static::saving(function (self $model): void {
             unset($model->total_price);
+
+            if (static::$syncingModule) {
+                return;
+            }
+
+            static::$syncingModule = true;
+
+            try {
+                app(\App\Services\ModuleLicenseService::class)
+                    ->applyToModel($model, 'module');
+            } finally {
+                static::$syncingModule = false;
+            }
         });
     }
 

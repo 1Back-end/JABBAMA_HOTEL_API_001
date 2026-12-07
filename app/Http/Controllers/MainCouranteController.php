@@ -134,6 +134,8 @@ class MainCouranteController extends Controller
                     });
                 });
 
+
+
                 $totalBar = (float) $orders->sum('total_drinks');
                 $totalDrinksQuantity = (int) $orders->sum(function ($order) {
                     return $order->drinks ? $order->drinks->sum('quantity_exactly') : 0;

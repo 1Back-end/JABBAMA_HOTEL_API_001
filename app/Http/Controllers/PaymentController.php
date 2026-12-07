@@ -236,12 +236,6 @@ class PaymentController extends Controller
 
             $remainingToPay = max(0, (float) $payment->total_amount - $alreadyPaid);
 
-            \Log::info('PAYMENT DEBUG', [
-                'payment_total_amount' => $payment->total_amount,
-                'already_paid' => $alreadyPaid,
-                'remaining' => $remainingToPay,
-                'request_total_amount' => $request->total_amount,
-            ]);
 
             if ($totalNewPaid > ($remainingToPay + 0.01)) {
                 return response()->json([
@@ -1817,7 +1811,7 @@ class PaymentController extends Controller
                         'cash_receipt_families_uuid' => $restoFamily?->uuid,
                         'cash_receipt_type_uuid' => $cashReceiptType?->uuid,
                         'recouvrement_uuid' => $recouvrementRestoBar?->uuid,
-                        'slug' => RestaurantExpenseSlug::RESTO->value,
+                        'slug' => PaymentRegulationSlug::ENCAISSEMENT_RESTO->value,
                         'type' => \App\Enums\PaymentLineType::RECOUVREMENT->value,
                         'amount' => $itemsAmount,
                         'attachment' => $attachmentPath,
