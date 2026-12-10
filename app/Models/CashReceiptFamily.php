@@ -19,6 +19,7 @@ class CashReceiptFamily extends Model
     public $incrementing = false;
 
     protected $keyType = 'string';
+    protected static bool $syncingModule = false;
 
     protected $fillable = [
         'uuid',
@@ -33,16 +34,31 @@ class CashReceiptFamily extends Model
         'updated_by',
         'parent_uuid',
         'level',
-        'is_used'
+        'is_used',
+        'module',
     ];
 
-    protected static function boot()
+    protected $casts = [
+        'module' => 'array',
+    ];
+
+    protected static function booted()
     {
         parent::boot();
+        static::addGlobalScope(new \App\Models\Scopes\ActiveModuleScope());
 
-        static::creating(function ($model) {
-            if (empty($model->uuid)) {
-                $model->uuid = (string) Str::uuid();
+        static::saving(function (self $order): void {
+            if (static::$syncingModule) {
+                return;
+            }
+
+            static::$syncingModule = true;
+
+            try {
+                app(\App\Services\ModuleLicenseService::class)
+                    ->applyToModel($order, 'module');
+            } finally {
+                static::$syncingModule = false;
             }
         });
     }

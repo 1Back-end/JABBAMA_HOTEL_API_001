@@ -46,6 +46,17 @@ class AuthenticatedSessionController extends Controller
 
         $user->increment('connexion_counter');
         $license = $this->findActiveLicense();
+        $formattedLicense = $license ? $this->formatLicense($license) : null;
+
+        Log::info('Auth login license check', [
+            'user_uuid' => $user->uuid ?? $user->id,
+            'has_license' => (bool) $license,
+            'license_uuid' => $license?->uuid,
+            'reference' => $license?->reference,
+            'status' => $license?->status,
+            'expires_at' => $license?->expires_at,
+            'modules' => $formattedLicense['modules'] ?? null,
+        ]);
 
         return \response()->json([
             'access_token' => $access->plainTextToken,

@@ -88,7 +88,7 @@ class MainCouranteController extends Controller
             $calculateMetrics = function ($startDate, $endDate) {
                 $query = OrderMenuRestaurant::with([
                     'salesCategory:uuid,name,code',
-                    'items.menu:uuid,is_generated_from_complement',
+                    'items.menu:uuid,is_generated_from_complement,type_menu',
                     'drinks'
                 ])->where('status', MenuOrderStatus::FACTURATE->value);
 
@@ -121,7 +121,8 @@ class MainCouranteController extends Controller
                 $categoriesTotals = $groupedOrders->map(function ($group) {
                     return (float) $group->sum(function ($order) {
                         return $order->items->filter(function ($item) {
-                            return $item->menu && !$item->menu->is_generated_from_complement;
+                            return $item->menu
+                                && $item->menu->type_menu === 'MENU';
                         })->sum('total_price');
                     });
                 });
@@ -129,11 +130,11 @@ class MainCouranteController extends Controller
                 $categoriesCounts = $groupedOrders->map(function ($group) {
                     return (int) $group->sum(function ($order) {
                         return $order->items->filter(function ($item) {
-                            return $item->menu && !$item->menu->is_generated_from_complement;
+                            return $item->menu
+                                && $item->menu->type_menu === 'MENU';
                         })->sum('quantity_exactly');
                     });
                 });
-
 
 
                 $totalBar = (float) $orders->sum('total_drinks');

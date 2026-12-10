@@ -164,79 +164,89 @@ class RestaurantExpenseTypeController extends Controller
             'restaurant_expense_uuid' => [
                 'required',
                 'uuid',
-                'exists:restaurant_expense_types,uuid'
+                'exists:restaurant_expense_types,uuid',
             ],
-
-            'sub_families' => ['required', 'array', 'min:1'],
+            'sub_families'                  => ['required', 'array', 'min:1'],
+            'sub_families.*.name'           => ['required', 'string', 'max:255'],
+            'sub_families.*.description'    => ['nullable', 'string'],
+            'sub_families.*.indexation'     => ['nullable', 'string'],
+            'sub_families.*.operation_type' => ['nullable', 'string'],
+            'sub_families.*.children'       => ['nullable', 'array'],
         ]);
 
         DB::beginTransaction();
 
         try {
-
             $userId = auth()->id();
             $expenseUuid = $validated['restaurant_expense_uuid'];
+
+            $normalizeUpper = function (?string $value): ?string {
+                if ($value === null) {
+                    return null;
+                }
+                $trimmed = trim($value);
+                return $trimmed !== '' ? mb_strtoupper($trimmed) : null;
+            };
 
             $saveTree = function (
                 array $items,
                 ?string $parentUuid = null,
-                int $level = 1
-            ) use (&$saveTree, $expenseUuid, $userId) {
+                int $level = 1,
+                ?string $inheritedIndexation = null,
+                ?string $inheritedOperationType = null
+            ) use (&$saveTree, $expenseUuid, $userId, $normalizeUpper) {
 
                 foreach ($items as $item) {
+                    if (!is_array($item) || empty($item['name'])) {
+                        continue;
+                    }
 
                     $name = trim($item['name']);
 
-                    $exists = RestaurantExpenseFamily::where(
-                        'restaurant_expense_uuid',
-                        $expenseUuid
-                    )
-                        ->where('parent_uuid', $parentUuid)
-                        ->whereRaw('LOWER(name)=?', [strtolower($name)])
-                        ->where('is_used', true)
-                        ->exists();
+                    $existsQuery = RestaurantExpenseFamily::where('restaurant_expense_uuid', $expenseUuid)
+                        ->whereRaw('LOWER(TRIM(name)) = ?', [mb_strtolower($name)])
+                        ->where('is_used', true);
 
-                    if ($exists) {
-                        throw new \Exception(
-                            "La catégorie '{$name}' existe déjà."
-                        );
+                    if ($parentUuid === null) {
+                        $existsQuery->whereNull('parent_uuid');
+                    } else {
+                        $existsQuery->where('parent_uuid', $parentUuid);
                     }
 
+                    if ($existsQuery->exists()) {
+                        throw new \Exception("La catégorie '{$name}' existe déjà.");
+                    }
+
+                    $upperIndexation = $normalizeUpper($item['indexation'] ?? null);
+                    $upperOperationType = $normalizeUpper($item['operation_type'] ?? null);
+
+                    $indexation = $upperIndexation ?? $inheritedIndexation;
+                    $operationType = $upperOperationType ?? $inheritedOperationType;
+
                     $family = RestaurantExpenseFamily::create([
-
                         'restaurant_expense_uuid' => $expenseUuid,
-
-                        'parent_uuid' => $parentUuid,
-
-                        'name' => strtoupper($name),
-
-                        'code' => Str::slug($name, '_') . '_' . Str::random(6),
-
-                        'description' => $item['description'] ?? null,
-                        'operation_type' => $item['operation_type'] ?? null,
-
-                        'indexation' =>
-                            $level === 1
-                                ? ($item['indexation'] ?? null)
-                                : null,
-
-                        'level' => $level,
-
-                        'is_used' => true,
-                        'is_active' => true,
-
-                        'created_by' => $userId,
-                        'updated_by' => $userId,
+                        'parent_uuid'           => $parentUuid,
+                        'name'                  => mb_strtoupper($name),
+                        'code'                  => Str::slug($name, '_') . '_' . Str::random(6),
+                        'description'           => isset($item['description']) && trim((string) $item['description']) !== ''
+                            ? trim($item['description'])
+                            : null,
+                        'operation_type'        => $operationType !== null ? mb_strtoupper($operationType) : null,
+                        'indexation'            => $indexation !== null ? mb_strtoupper($indexation) : null,
+                        'level'                 => $level,
+                        'is_used'               => true,
+                        'is_active'             => true,
+                        'created_by'            => $userId,
+                        'updated_by'            => $userId,
                     ]);
 
-                    if (
-                        !empty($item['children']) &&
-                        is_array($item['children'])
-                    ) {
+                    if (!empty($item['children']) && is_array($item['children'])) {
                         $saveTree(
                             $item['children'],
                             $family->uuid,
-                            $level + 1
+                            $level + 1,
+                            $indexation,
+                            $operationType
                         );
                     }
                 }
@@ -247,16 +257,20 @@ class RestaurantExpenseTypeController extends Controller
             DB::commit();
 
             return response()->json([
-                'status' => 'success',
+                'status'  => 'success',
                 'message' => 'Sous-catégories enregistrées avec succès',
             ]);
-
         } catch (\Throwable $e) {
-
             DB::rollBack();
 
+            Log::error('Erreur storeSubFamily : ' . $e->getMessage(), [
+                'exception' => $e,
+                'payload'   => $request->all(),
+                'user_id'   => auth()->id(),
+            ]);
+
             return response()->json([
-                'status' => 'error',
+                'status'  => 'error',
                 'message' => $e->getMessage(),
             ], 500);
         }
@@ -275,7 +289,7 @@ class RestaurantExpenseTypeController extends Controller
             'restaurant_expense_uuid' => [
                 'required',
                 'uuid',
-                'exists:restaurant_expense_types,uuid'
+                'exists:restaurant_expense_types,uuid',
             ],
             'sub_families' => ['required', 'array', 'min:1'],
 
@@ -294,11 +308,21 @@ class RestaurantExpenseTypeController extends Controller
             $expenseUuid = $validated['restaurant_expense_uuid'];
             $keptUuids = [];
 
+            $normalizeUpper = function (?string $value): ?string {
+                if ($value === null) {
+                    return null;
+                }
+                $trimmed = trim($value);
+                return $trimmed !== '' ? mb_strtoupper($trimmed) : null;
+            };
+
             $updateTree = function (
                 array $items,
                 ?string $parentUuid = null,
-                int $level = 1
-            ) use (&$updateTree, $expenseUuid, $userId, &$keptUuids) {
+                int $level = 1,
+                ?string $inheritedIndexation = null,
+                ?string $inheritedOperationType = null
+            ) use (&$updateTree, $expenseUuid, $userId, &$keptUuids, $normalizeUpper) {
 
                 foreach ($items as $item) {
                     if (!is_array($item) || empty($item['name'])) {
@@ -307,59 +331,75 @@ class RestaurantExpenseTypeController extends Controller
 
                     $name = trim($item['name']);
                     $uuid = $item['uuid'] ?? null;
+
+                    $rawIndexation = $item['indexation'] ?? null;
+                    $rawOperationType = $item['operation_type'] ?? null;
+
+                    $upperIndexation = $normalizeUpper($rawIndexation);
+                    $upperOperationType = $normalizeUpper($rawOperationType);
+
+                    $indexation = $upperIndexation ?? $inheritedIndexation;
+                    $operationType = $upperOperationType ?? $inheritedOperationType;
+
                     $model = null;
 
                     if ($uuid) {
                         $model = RestaurantExpenseFamily::where('uuid', $uuid)->first();
                     } else {
-
-                        $model = RestaurantExpenseFamily::where('restaurant_expense_uuid', $expenseUuid)
-                            ->where('parent_uuid', $parentUuid)
+                        $query = RestaurantExpenseFamily::where('restaurant_expense_uuid', $expenseUuid)
                             ->where('is_used', true)
-                            ->whereRaw('LOWER(TRIM(name)) = ?', [strtolower($name)])
-                            ->first();
+                            ->whereRaw('LOWER(TRIM(name)) = ?', [mb_strtolower($name)]);
+
+                        if ($parentUuid === null) {
+                            $query->whereNull('parent_uuid');
+                        } else {
+                            $query->where('parent_uuid', $parentUuid);
+                        }
+
+                        $model = $query->first();
 
                         if ($model) {
                             $uuid = $model->uuid;
                         }
                     }
 
+                    $data = [
+                        'restaurant_expense_uuid' => $expenseUuid,
+                        'parent_uuid'           => $parentUuid,
+                        'name'                  => mb_strtoupper($name),
+                        'description'           => isset($item['description']) && trim((string) $item['description']) !== ''
+                            ? trim($item['description'])
+                            : null,
+                        'indexation'     => $indexation !== null ? mb_strtoupper($indexation) : null,
+                        'operation_type' => $operationType !== null ? mb_strtoupper($operationType) : null,
+                        'level'                 => $level,
+                        'updated_by'            => $userId,
+                    ];
+
                     if ($model) {
-                        // Mode UPDATE (Existant ou retrouvé)
-                        $model->update([
-                            'restaurant_expense_uuid' => $expenseUuid,
-                            'parent_uuid' => $parentUuid,
-                            'name' => strtoupper($name),
-                            'code' => Str::slug($name, '_') . '_' . substr($uuid, 0, 6),
-                            'description' => $item['description'] ?? null,
-                            'indexation' => $level === 1 ? ($item['indexation'] ?? null) : null,
-                            'operation_type' => $item['operation_type'] ?? null,
-                            'level' => $level,
-                            'updated_by' => $userId,
-                        ]);
+                        $data['code'] = Str::slug($name, '_') . '_' . substr($model->uuid, 0, 6);
+                        $model->update($data);
                     } else {
                         $generatedUuid = (string) Str::uuid();
-                        $model = RestaurantExpenseFamily::create([
-                            'uuid' => $generatedUuid,
-                            'restaurant_expense_uuid' => $expenseUuid,
-                            'parent_uuid' => $parentUuid,
-                            'name' => strtoupper($name),
-                            'code' => Str::slug($name, '_') . '_' . Str::random(6),
-                            'description' => $item['description'] ?? null,
-                            'indexation' => $level === 1 ? ($item['indexation'] ?? null) : null,
-                            'operation_type' => $item['operation_type'] ?? null,
-                            'level' => $level,
-                            'is_used' => true,
-                            'is_active' => true,
+                        $model = RestaurantExpenseFamily::create(array_merge($data, [
+                            'uuid'       => $generatedUuid,
+                            'code'       => Str::slug($name, '_') . '_' . Str::random(6),
+                            'is_used'    => true,
+                            'is_active'  => true,
                             'created_by' => $userId,
-                            'updated_by' => $userId,
-                        ]);
+                        ]));
                     }
 
                     $keptUuids[] = $model->uuid;
 
                     if (!empty($item['children']) && is_array($item['children'])) {
-                        $updateTree($item['children'], $model->uuid, $level + 1);
+                        $updateTree(
+                            $item['children'],
+                            $model->uuid,
+                            $level + 1,
+                            $indexation,
+                            $operationType
+                        );
                     }
                 }
             };
@@ -369,15 +409,20 @@ class RestaurantExpenseTypeController extends Controller
             DB::commit();
 
             return response()->json([
-                'status' => 'success',
+                'status'  => 'success',
                 'message' => 'Mise à jour effectuée avec succès',
             ]);
-
         } catch (\Throwable $e) {
             DB::rollBack();
 
+            Log::error('Erreur Update_Sub_Family : ' . $e->getMessage(), [
+                'exception' => $e,
+                'payload'   => $request->all(),
+                'user_id'   => auth()->id(),
+            ]);
+
             return response()->json([
-                'status' => 'error',
+                'status'  => 'error',
                 'message' => $e->getMessage(),
             ], 500);
         }

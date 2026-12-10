@@ -29,7 +29,6 @@ class RestaurantExpenseController extends Controller
      */
     public function index(Request $request)
     {
-        $auth = auth()->user();
         $perPage = $request->input('limit', 25);
         $page = $request->input('page', 1);
 
@@ -42,7 +41,8 @@ class RestaurantExpenseController extends Controller
         ]);
 
         if ($request->filled('date')) {
-            $query->whereDate('created_at', $request->date);
+            $formattedDate = Carbon::createFromFormat('d-m-Y', $request->date)->format('Y-m-d');
+            $query->whereDate('created_at', $formattedDate);
         } else {
             $query->whereDate('created_at', today());
         }
@@ -129,9 +129,13 @@ class RestaurantExpenseController extends Controller
         try {
             $expenseTitleEnum = ExpenseTitleEnum::AUTRES;
             $expenseSlug = ExpenseTitleEnum::AUTRES->value;
+            $paymentSlug = method_exists($expenseTitleEnum, 'getExpenseTitle')
+                ? $expenseTitleEnum->getExpenseTitle('AUTRES')
+                : $expenseSlug;
 
             if ($request->filled('restaurant_expense_family_uuid')) {
                 $currentFamilyUuid = $request->restaurant_expense_family_uuid;
+
                 while ($currentFamilyUuid) {
                     $family = DB::table('restaurant_expense_types_families')
                         ->where('uuid', $currentFamilyUuid)
@@ -140,22 +144,26 @@ class RestaurantExpenseController extends Controller
                     if (!$family) {
                         break;
                     }
+
                     if (!empty($family->indexation)) {
                         if ($family->indexation === \App\Enums\CashReceiptType::CONSOMMATION_BAR->value) {
                             $expenseTitleEnum = ExpenseTitleEnum::BAR;
                             $expenseSlug = ExpenseTitleEnum::BAR->value;
                             $paymentSlug = $expenseTitleEnum->getExpenseTitle('BAR');
-                        } elseif ($family->indexation === \App\Enums\CashReceiptType::CONSOMMATION_RESTAURANT->value) {
+                            break;
+                        }
+                        if ($family->indexation === \App\Enums\CashReceiptType::CONSOMMATION_RESTAURANT->value) {
                             $expenseTitleEnum = ExpenseTitleEnum::RESTO;
                             $expenseSlug = ExpenseTitleEnum::RESTO->value;
                             $paymentSlug = $expenseTitleEnum->getExpenseTitle('RESTO');
+                            break;
                         }
-                        break;
                     }
 
-                    $currentFamilyUuid = $family->parent_uuid;
+                    $currentFamilyUuid = $family->parent_uuid ?? null;
                 }
             }
+
             $expense = new ExpensePayment([
                 'restaurant_expense_type_uuid'   => $request->restaurant_expense_type_uuid,
                 'restaurant_expense_family_uuid' => $request->restaurant_expense_family_uuid,
@@ -231,17 +239,16 @@ class RestaurantExpenseController extends Controller
                 'message' => 'Dépense enregistrée avec succès.',
                 'data'    => [
                     'expense'    => $expense->load('medias'),
-                    'regulation' => $regulation
-                ]
+                    'regulation' => $regulation,
+                ],
             ], 201);
-
         } catch (\Throwable $e) {
             DB::rollBack();
 
             Log::error("Erreur lors de l'enregistrement de la dépense : " . $e->getMessage(), [
                 'exception' => $e,
                 'payload'   => $request->all(),
-                'user_id'   => $auth?->id
+                'user_id'   => $auth?->id,
             ]);
 
             return response()->json([

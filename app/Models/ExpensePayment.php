@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Concerns\HasUuids;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
@@ -10,13 +12,14 @@ use Illuminate\Support\Str;
 
 class ExpensePayment extends Model
 {
-    use SoftDeletes;
+    use SoftDeletes,HasFactory,HasUuids;
 
     protected $table = 'expense_payments';
 
     protected $primaryKey = 'uuid';
     public $incrementing = false;
     protected $keyType = 'string';
+    protected static bool $syncingModule = false;
 
     protected $fillable = [
         'uuid',
@@ -35,13 +38,15 @@ class ExpensePayment extends Model
         'updated_at',
         'category_document',
         'type_document',
-        'slug'
+        'slug',
+        'module',
     ];
 
     protected $casts = [
         'paid_at' => 'datetime',
         'amount'   => 'decimal:2',
         'hierarchy_uuids' => 'array',
+        'module' => 'array',
     ];
     protected $appends = [
         'hierarchy_families',
@@ -63,13 +68,23 @@ class ExpensePayment extends Model
             ->values();
     }
 
-    protected static function boot()
+    protected static function booted()
     {
         parent::boot();
+        static::addGlobalScope(new \App\Models\Scopes\ActiveModuleScope());
 
-        static::creating(function ($model) {
-            if (!$model->uuid) {
-                $model->uuid = (string) Str::uuid();
+        static::saving(function (self $order): void {
+            if (static::$syncingModule) {
+                return;
+            }
+
+            static::$syncingModule = true;
+
+            try {
+                app(\App\Services\ModuleLicenseService::class)
+                    ->applyToModel($order, 'module');
+            } finally {
+                static::$syncingModule = false;
             }
         });
     }

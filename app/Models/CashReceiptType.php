@@ -9,7 +9,7 @@ use Illuminate\Support\Str;
 
 class CashReceiptType extends Model
 {
-    use HasUuids, SoftDeletes;
+    use HasUuids, SoftDeletes,HasUuids;
 
     protected $table = 'cash_receipt_types';
 
@@ -18,6 +18,7 @@ class CashReceiptType extends Model
     public $incrementing = false;
 
     protected $keyType = 'string';
+    protected static bool $syncingModule = false;
 
     protected $fillable = [
         'code',
@@ -28,20 +29,34 @@ class CashReceiptType extends Model
         'created_by',
         'updated_by',
         'is_active',
-        'slug'
+        'slug',
+        'module',
     ];
 
     protected $casts = [
         'is_linked_to_turnover' => 'boolean',
         'have_family' => 'boolean',
         'status' => 'boolean',
+        'module' => 'array',
     ];
 
     protected static function booted()
     {
-        static::creating(function ($model) {
-            if (!$model->uuid) {
-                $model->uuid = (string) Str::uuid();
+        parent::boot();
+        static::addGlobalScope(new \App\Models\Scopes\ActiveModuleScope());
+
+        static::saving(function (self $order): void {
+            if (static::$syncingModule) {
+                return;
+            }
+
+            static::$syncingModule = true;
+
+            try {
+                app(\App\Services\ModuleLicenseService::class)
+                    ->applyToModel($order, 'module');
+            } finally {
+                static::$syncingModule = false;
             }
         });
     }

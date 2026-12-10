@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Concerns\HasUuids;
 
 class RestaurantExpenseDetail extends Model
 {
-    use HasUuids, SoftDeletes;
+    use HasUuids, SoftDeletes, HasUuids;
 
     protected $table = 'restaurant_expense_details';
 
@@ -25,7 +25,32 @@ class RestaurantExpenseDetail extends Model
         'description',
         'created_by',
         'updated_by',
+        'module',
     ];
+    protected $casts = [
+        'module' => 'array',
+    ];
+
+    protected static function booted()
+    {
+        parent::boot();
+        static::addGlobalScope(new \App\Models\Scopes\ActiveModuleScope());
+
+        static::saving(function (self $order): void {
+            if (static::$syncingModule) {
+                return;
+            }
+
+            static::$syncingModule = true;
+
+            try {
+                app(\App\Services\ModuleLicenseService::class)
+                    ->applyToModel($order, 'module');
+            } finally {
+                static::$syncingModule = false;
+            }
+        });
+    }
 
 
     public function paymentRegulation()

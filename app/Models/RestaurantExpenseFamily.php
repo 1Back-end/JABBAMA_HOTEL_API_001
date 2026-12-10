@@ -9,7 +9,7 @@ use Illuminate\Support\Str;
 
 class RestaurantExpenseFamily extends Model
 {
-    use HasUuids, SoftDeletes;
+    use HasUuids, SoftDeletes,HasUuids;
 
     protected $table = 'restaurant_expense_types_families';
 
@@ -18,6 +18,8 @@ class RestaurantExpenseFamily extends Model
     public $incrementing = false;
 
     protected $keyType = 'string';
+
+    protected static bool $syncingModule = false;
 
     protected $fillable = [
         'uuid',
@@ -33,15 +35,29 @@ class RestaurantExpenseFamily extends Model
         'restaurant_expense_uuid',
         'created_by',
         'updated_by',
+        'module',
+    ];
+    protected $casts = [
+        'module' => 'array',
     ];
 
-    protected static function boot()
+    protected static function booted()
     {
         parent::boot();
+        static::addGlobalScope(new \App\Models\Scopes\ActiveModuleScope());
 
-        static::creating(function ($model) {
-            if (empty($model->uuid)) {
-                $model->uuid = (string) Str::uuid();
+        static::saving(function (self $order): void {
+            if (static::$syncingModule) {
+                return;
+            }
+
+            static::$syncingModule = true;
+
+            try {
+                app(\App\Services\ModuleLicenseService::class)
+                    ->applyToModel($order, 'module');
+            } finally {
+                static::$syncingModule = false;
             }
         });
     }
