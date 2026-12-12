@@ -26,19 +26,19 @@ enum MenuOrderStatus : string
     public function label(): string
     {
         return match ($this) {
-            self::CANCELLED => 'Annulée',
+            self::CANCELLED => 'Annulé',
             self::REJECTED  => 'Rejeté',
-            self::TRANSFERRED => 'Transférée',
+            self::TRANSFERRED => 'Transféré',
             self::PARTIAL_COMPLETED => 'Prêt partiellement',
             self::IN_PREPARATION => 'En cours de préparation',
             self::REJECTED_FOR_NEW_UPDATE => 'Rejet du prêt',
-            self::DELIVERED => 'Servie',
-            self::PARTIAL_DELIVERED => 'Servie partiellement',
+            self::DELIVERED => 'Servi',
+            self::PARTIAL_DELIVERED => 'Servi partiellement',
             self::TOTAL_DELIVERED => 'Prêt',
-            self::DEFECTIVE => 'Défectieuse',
+            self::DEFECTIVE => 'Défectieux',
             self::REJECTED_AFTER_VALIDATION => 'Rejet du servi(s)',
-            self::FACTURATE => 'Facturée',
-            self::PAID           => 'Réglée',
+            self::FACTURATE => 'Facturé',
+            self::PAID           => 'Réglé',
         };
     }
 

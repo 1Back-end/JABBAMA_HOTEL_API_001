@@ -6154,6 +6154,151 @@ class OrderMenuRestaurantController extends Controller
     }
 
 
+    public function index_defectieux(Request $request)
+    {
+        $auth = auth()->user();
+
+        $perPage = $request->input('limit', 25);
+        $page = $request->input('page', 1);
+
+        $query = OrderMenuRestaurant::with([
+            'deletedItems.menu',
+            'deletedItems.deletedBy:id,nom_utilisateur,email',
+            'restaurantTable:uuid,code,table_number',
+            'creator:id,nom_utilisateur,email',
+            'updater:id,nom_utilisateur,email',
+            'defectiveBy:id,nom_utilisateur,email',
+            'validator:id,nom_utilisateur,email',
+            'cancelor:id,nom_utilisateur,email',
+            'partners_restaurant:uuid,code,full_name',
+            'restaurant_room:uuid,code,rooms_number',
+            'menu_restaurant:uuid,name,code,type_complement_boisson',
+            'items.menu',
+            'items.complements.complement',
+            'drinks.drinkConfig.product',
+            'free_client_for_restaurant:uuid,code,full_name,cni_number_file',
+            'notifications',
+            'payment.regulations.method'
+        ])
+            ->where('status', MenuOrderStatus::DEFECTIVE);
+
+        if ($request->filled('date')) {
+            $date = Carbon::createFromFormat('d-m-Y', $request->date)->format('Y-m-d');
+            $query->whereDate('created_at', $date);
+        } elseif ($request->filled('order_menu_restaurant_date')) {
+            $date = Carbon::createFromFormat('d-m-Y', $request->order_menu_restaurant_date)->format('Y-m-d');
+            $query->whereDate('order_menu_restaurant_date', $date);
+        } else {
+            $query->whereDate('created_at', Carbon::today());
+        }
+
+        if ($request->filled('menu_restaurant_uuid')) {
+            $query->where('menu_restaurant_uuid', $request->menu_restaurant_uuid);
+        }
+        if ($request->filled('hosted_client')) {
+            if ($request->hosted_client === 'yes') {
+                $query->where('is_used_restaurant_rooms', true)
+                    ->whereNotNull('restaurant_room_uuid');
+            } elseif ($request->hosted_client === 'no') {
+                $query->where(function($q) {
+                    $q->where('is_used_restaurant_rooms', false)
+                        ->orWhereNull('restaurant_room_uuid');
+                });
+            }
+        }
+
+        if ($request->filled('restaurant_room_uuid')) {
+            $query->where('restaurant_room_uuid', $request->restaurant_room_uuid);
+        }
+        if ($request->filled('partners_restaurant_uuid')) {
+            $query->where('partners_restaurant_uuid', $request->partners_restaurant_uuid);
+        }
+
+        if ($request->filled('consumption_type')) {
+            $query->where('consumption_type', $request->consumption_type);
+        }
+
+        if ($request->filled('type_clients_for_payment')) {
+            $query->where('type_clients_for_payment', $request->type_clients_for_payment);
+        }
+
+        if ($request->filled('status')) {
+            $query->where('status', $request->status);
+        }
+
+
+        if (
+            !$auth->is_super_admin
+        ) {
+            $query->where(function ($q) use ($auth) {
+                $hasVisibilityPermission = false;
+
+                if ($auth->can('view_kitchen_orders')) {
+                    $hasVisibilityPermission
+                        ? $q->orWhereNotNull('kitchen_user_id')
+                        : $q->whereNotNull('kitchen_user_id');
+                    $hasVisibilityPermission = true;
+                }
+                if ($auth->can('view_bar_orders')) {
+                    $hasVisibilityPermission
+                        ? $q->orWhereNotNull('bar_user_id')
+                        : $q->whereNotNull('bar_user_id');
+
+                    $hasVisibilityPermission = true;
+                }
+
+                if (!$hasVisibilityPermission) {
+                    $q->where('created_by', $auth->id);
+                }
+            });
+        }
+
+        if ($search = trim($request->input('search'))) {
+            $query->where(function ($q) use ($search) {
+                $q->where('uuid', 'like', "%{$search}%")
+                    ->orWhere('code', 'like', "%{$search}%")
+                    ->orWhere('status', 'like', "%{$search}%")
+                    ->orWhere('unit_price', 'like', "%{$search}%")
+                    ->orWhere('total_price', 'like', "%{$search}%")
+                    ->orWhere('is_for_sale_free', 'like', "%{$search}%")
+                    ->orWhere('consumption_type', 'like', "%{$search}%")
+                    ->orWhere('description', 'like', "%{$search}%")
+                    ->orWhere('reason_cancel', 'like', "%{$search}%")
+                    ->orWhere('validated_at', 'like', "%{$search}%")
+                    ->orWhere('cancelled_at', 'like', "%{$search}%")
+                    ->orWhere('restaurant_table_uuid', 'like', "%{$search}%")
+                    ->orWhere('created_by', 'like', "%{$search}%")
+                    ->orWhere('updated_by', 'like', "%{$search}%")
+                    ->orWhere('validated_by', 'like', "%{$search}%")
+                    ->orWhere('cancelled_by', 'like', "%{$search}%")
+                    ->orWhere('type_clients_for_payment', 'like', "%{$search}%")
+                    ->orWhere('order_menu_restaurant_date', 'like', "%{$search}%")
+                    ->orWhere('remise', 'like', "%{$search}%")
+                    ->orWhere('partners_restaurant_uuid', 'like', "%{$search}%")
+                    ->orWhere('warehouse_uuid', 'like', "%{$search}%")
+                    ->orWhere('restaurant_room_uuid', 'like', "%{$search}%")
+                    ->orWhere('menu_restaurant_uuid', 'like', "%{$search}%")
+                    ->orWhere('quantity', 'like', "%{$search}%");
+
+
+            });
+        }
+        $data = $query->latest()->paginate($perPage, ['*'], 'page', $page);
+
+        session()->save();
+
+        return response()->json([
+            'data'         => $data->items(),
+            'current_page' => $data->currentPage(),
+            'last_page'    => $data->lastPage(),
+            'total'        => $data->total(),
+        ]);
+
+
+
+    }
+
+
     /**
      * Display a listing of the resource.
      * @permission OrderMenuRestaurantController::show
@@ -6164,6 +6309,7 @@ class OrderMenuRestaurantController extends Controller
     {
         try {
             $OrderMenu = OrderMenuRestaurant::with([
+                'deletedItems.deletedBy:id,nom_utilisateur,email',
                 'roomService:uuid,prices',
                 'restaurantTable:uuid,code,table_number',
                 'creator:id,nom_utilisateur',
@@ -6179,6 +6325,7 @@ class OrderMenuRestaurantController extends Controller
                 'items.virtuals.product:uuid,name,code',
                 'items.rejector:id,nom_utilisateur',
                 'items.statuses',
+                'items.defectiveItems',
                 'items.defectiveByUser:id,nom_utilisateur',
                 'items.restoredByUser:id,nom_utilisateur',
                 'items.cancelForNewUpdateBy:id,nom_utilisateur',
@@ -6186,6 +6333,7 @@ class OrderMenuRestaurantController extends Controller
                 'drinks.drinkConfig.product',
                 'drinks.rejector:id,nom_utilisateur',
                 'drinks.statuses',
+                'drinks.defectiveDrinks',
                 'drinks.defectiveByUser:id,nom_utilisateur',
                 'drinks.restoredByUser:id,nom_utilisateur',
                 'drinks.cancelForNewUpdateBy:id,nom_utilisateur',
@@ -9123,6 +9271,7 @@ class OrderMenuRestaurantController extends Controller
             $this->refreshOrderStatus($order->fresh());
             $order->update([
                 'updated_by' => $auth->id,
+                'defective_by' => auth()->id(),
             ]);
 
             return response()->json([
@@ -9679,6 +9828,10 @@ class OrderMenuRestaurantController extends Controller
             );
 
             $this->refreshOrderStatus($order->fresh());
+            $order->update([
+                'updated_by' => $auth->id,
+                'defective_by' => auth()->id(),
+            ]);
 
             return response()->json([
                 'status' => 'success',

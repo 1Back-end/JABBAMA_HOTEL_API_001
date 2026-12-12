@@ -30,41 +30,26 @@ class DeletedOrderMenuRestaurantItem extends Model
         'deletion_reason',
     ];
 
-    /**
-     * Relation avec la commande parente.
-     */
     public function order(): BelongsTo
     {
         return $this->belongsTo(OrderMenuRestaurant::class, 'order_menu_restaurant_uuid', 'uuid');
     }
 
-    /**
-     * Relation avec le menu du restaurant.
-     */
     public function menu(): BelongsTo
     {
         return $this->belongsTo(MenuRestaurant::class, 'menus_restaurant_uuid', 'uuid');
     }
 
-    /**
-     * Utilisateur ayant supprimé l'élément.
-     */
     public function deletedBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'deleted_by');
     }
 
-    /**
-     * Utilisateur ayant créé l'enregistrement.
-     */
     public function createdBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by');
     }
 
-    /**
-     * Utilisateur ayant mis à jour l'enregistrement.
-     */
     public function updatedBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'updated_by');

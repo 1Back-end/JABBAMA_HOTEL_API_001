@@ -30,12 +30,12 @@ enum OrderMenuRestaurantItemStatus: string
     public function label(): string
     {
         return match ($this) {
-            self::DELIVERED => 'Servie',
-            self::NOT_DELIVERED => 'Non servie',
+            self::DELIVERED => 'Servi',
+            self::NOT_DELIVERED => 'Non servi',
             self::PARTIAL_DELIVERED => 'Servie partiellement',
             self::TOTAL_DELIVERED => 'Prêt',
             self::REJECTED => 'Rejetté',
-            self::TRANSFERRED => 'Transférée',
+            self::TRANSFERRED => 'Transféré',
             self::REJECTED_FOR_NEW_UPDATE => 'Rejet du prêt',
             self::IN_PREPARATION => 'En cours de préparation',
             self::PARTIAL_COMPLETED => 'Prêt partiellement',

@@ -7,6 +7,7 @@ use App\Enums\OrderMenuRestaurantItemStatus;
 use App\Enums\PaymentOrderItemStatus;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 class OrderRestaurantDrink extends Model
@@ -204,5 +205,13 @@ class OrderRestaurantDrink extends Model
             'payable_uuid',
             'uuid'
         )->where('payable_type', self::class);
+    }
+    public function defectiveDrinks(): HasMany
+    {
+        return $this->hasMany(
+            OrderMenuRestaurantDefectiveDrink::class,
+            'order_menu_restaurant_drink_uuid',
+            'uuid'
+        );
     }
 }

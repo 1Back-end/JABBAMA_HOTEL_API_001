@@ -230,9 +230,6 @@ class OthersReportsController extends Controller
                 $unitSellingPrice = $item->unit_price ?? 0;
 
                 if ($quantitySold <= 0 || $unitSellingPrice <= 0) {
-                    Log::warning('[Drink Cost Analysis] Item ignoré (quantité ou prix <= 0)', [
-                        'item_uuid' => $item->uuid ?? null,
-                    ]);
                     continue;
                 }
 

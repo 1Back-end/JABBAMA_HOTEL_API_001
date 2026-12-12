@@ -698,16 +698,16 @@ class OthersStatisticsController extends Controller
         $drinkUuidFilter = $request->input('drink_uuid');
 
         $defectiveItems = OrderMenuRestaurantDefectiveItem::with([
-            'item' => fn($query) => $query->withTrashed(),
+            'item',
             'item.menu',
-            'creator' => fn($query) => $query->withTrashed()
+            'creator',
         ])
             ->whereBetween('created_at', [$startDate, $endDate])
             ->where('is_deleted', true)
             ->when($userId, fn($query) => $query->where('created_by', $userId))
-            ->when($menuUuidFilter, function($query) use ($menuUuidFilter) {
-                $query->whereHas('item', function($q) use ($menuUuidFilter) {
-                    $q->withTrashed()->where('menus_restaurant_uuid', $menuUuidFilter);
+            ->when($menuUuidFilter, function ($query) use ($menuUuidFilter) {
+                $query->whereHas('item', function ($q) use ($menuUuidFilter) {
+                    $q->where('menus_restaurant_uuid', $menuUuidFilter);
                 });
             })
             ->get()
@@ -716,10 +716,13 @@ class OthersStatisticsController extends Controller
         $processedMenus = collect();
 
         if ($defectiveItems->isNotEmpty()) {
-            $menuUuids = $defectiveItems->map(fn($d) => $d->item->menus_restaurant_uuid)->unique()->filter()->values();
+            $menuUuids = $defectiveItems
+                ->map(fn($d) => $d->item->menus_restaurant_uuid)
+                ->unique()
+                ->filter()
+                ->values();
 
-            $orderStatsPerMenu = OrderMenuRestaurantItem::withTrashed()
-                ->whereIn('menus_restaurant_uuid', $menuUuids)
+            $orderStatsPerMenu = OrderMenuRestaurantItem::whereIn('menus_restaurant_uuid', $menuUuids)
                 ->whereBetween('created_at', [$startDate, $endDate])
                 ->select(
                     'menus_restaurant_uuid',
@@ -730,19 +733,18 @@ class OthersStatisticsController extends Controller
                 ->get()
                 ->keyBy('menus_restaurant_uuid');
 
-            // Regroupement par Menu ET par Utilisateur (créateur)
             $processedMenus = $defectiveItems->groupBy(function ($d) {
                 return $d->item->menus_restaurant_uuid . '_' . $d->created_by;
             })->map(function ($group) use ($orderStatsPerMenu) {
                 $first = $group->first();
                 $menuUuid = $first->item->menus_restaurant_uuid;
                 $menu = $first->item->menu;
-                $user = $first->creator; // Utilisation de la relation 'creator'
+                $user = $first->creator;
 
                 $totalDefectiveQuantity = (int) $group->sum('quantity');
-
-                // Calcul du revenu / perte
-                $totalRevenue = (float) $group->sum(fn($def) => $def->quantity * ($def->item->unit_price ?? 0));
+                $totalRevenue = (float) $group->sum(
+                    fn($def) => $def->quantity * ($def->item->unit_price ?? 0)
+                );
 
                 $orderStats = $orderStatsPerMenu[$menuUuid] ?? null;
                 $totalTimesOrdered = $orderStats ? (int) $orderStats->total_orders_count : 0;
@@ -769,35 +771,49 @@ class OthersStatisticsController extends Controller
             });
         }
 
-        $topMenus = $processedMenus->filter(fn($item) => $item['type_menu'] === \App\Enums\TypeMenu::MENU->value)->sortByDesc('total_defective_quantity')->values();
-        $topComplements = $processedMenus->filter(fn($item) => $item['type_menu'] === \App\Enums\TypeMenu::COMPLEMENT->value)->sortByDesc('total_defective_quantity')->values();
-        $topDrinks = $processedMenus->filter(fn($item) => $item['type_menu'] === \App\Enums\TypeMenu::HOT_DRINK->value)->sortByDesc('total_defective_quantity')->values();
+        $topMenus = $processedMenus
+            ->filter(fn($item) => $item['type_menu'] === \App\Enums\TypeMenu::MENU->value)
+            ->sortByDesc('total_defective_quantity')
+            ->values();
 
+        $topComplements = $processedMenus
+            ->filter(fn($item) => $item['type_menu'] === \App\Enums\TypeMenu::COMPLEMENT->value)
+            ->sortByDesc('total_defective_quantity')
+            ->values();
 
-        // 2. Utilisation de 'creator' pour les boissons défectueuses également
+        $topDrinks = $processedMenus
+            ->filter(fn($item) => $item['type_menu'] === \App\Enums\TypeMenu::HOT_DRINK->value)
+            ->sortByDesc('total_defective_quantity')
+            ->values();
+
         $rawDefectiveDrinks = OrderMenuRestaurantDefectiveDrink::with([
-            'drink' => fn($query) => $query->withTrashed(),
+            'drink',
             'drink.drinkConfig',
-            'creator' => fn($query) => $query->withTrashed()
+            'creator',
         ])
             ->where('is_deleted', true)
             ->whereBetween('created_at', [$startDate, $endDate])
             ->when($userId, fn($query) => $query->where('created_by', $userId))
-            ->when($drinkUuidFilter, function($query) use ($drinkUuidFilter) {
-                $query->whereHas('drink', function($q) use ($drinkUuidFilter) {
-                    $q->withTrashed()->where('drink_restaurant_uuid', $drinkUuidFilter);
+            ->when($drinkUuidFilter, function ($query) use ($drinkUuidFilter) {
+                $query->whereHas('drink', function ($q) use ($drinkUuidFilter) {
+                    $q->where('drink_restaurant_uuid', $drinkUuidFilter);
                 });
             })
             ->get();
 
-        $defectiveDrinksItems = $rawDefectiveDrinks->filter(fn($def) => $def->drink?->drinkConfig !== null);
+        $defectiveDrinksItems = $rawDefectiveDrinks->filter(
+            fn($def) => $def->drink?->drinkConfig !== null
+        );
         $topOthersMenu = collect();
 
         if ($defectiveDrinksItems->isNotEmpty()) {
-            $drinkConfigUuids = $defectiveDrinksItems->map(fn($def) => $def->drink->drink_restaurant_uuid)->unique()->filter()->values();
+            $drinkConfigUuids = $defectiveDrinksItems
+                ->map(fn($def) => $def->drink->drink_restaurant_uuid)
+                ->unique()
+                ->filter()
+                ->values();
 
-            $drinkOrderStats = OrderRestaurantDrink::withTrashed()
-                ->whereIn('drink_restaurant_uuid', $drinkConfigUuids)
+            $drinkOrderStats = OrderRestaurantDrink::whereIn('drink_restaurant_uuid', $drinkConfigUuids)
                 ->whereBetween('created_at', [$startDate, $endDate])
                 ->select(
                     'drink_restaurant_uuid',
@@ -808,18 +824,19 @@ class OthersStatisticsController extends Controller
                 ->get()
                 ->keyBy('drink_restaurant_uuid');
 
-            // Regroupement par Boisson ET par Utilisateur
+            // Regroupement par boisson et par utilisateur
             $topOthersMenu = $defectiveDrinksItems->groupBy(function ($def) {
                 return $def->drink->drink_restaurant_uuid . '_' . $def->created_by;
             })->map(function ($group) use ($drinkOrderStats) {
                 $first = $group->first();
                 $drinkUuid = $first->drink->drink_restaurant_uuid;
                 $drinkConfig = $first->drink->drinkConfig;
-                $user = $first->creator; // Utilisation de la relation 'creator'
+                $user = $first->creator;
 
                 $totalDefectiveQuantity = (int) $group->sum('quantity');
-
-                $totalRevenue = (float) $group->sum(fn($def) => $def->quantity * ($def->drink->unit_price ?? 0));
+                $totalRevenue = (float) $group->sum(
+                    fn($def) => $def->quantity * ($def->drink->unit_price ?? 0)
+                );
 
                 $stats = $drinkOrderStats[$drinkUuid] ?? null;
                 $totalTimesOrdered = $stats ? (int) $stats->total_orders_count : 0;
@@ -855,7 +872,7 @@ class OthersStatisticsController extends Controller
                 'top_defective_complements' => $topComplements,
                 'top_defective_drinks' => $topDrinks,
                 'top_defective_others_drinks' => $topOthersMenu,
-            ]
+            ],
         ]);
     }
     public function get_deleted_statistics(Request $request)
@@ -870,6 +887,7 @@ class OthersStatisticsController extends Controller
         $query = DeletedOrderMenuRestaurantItem::with([
             'menu',
             'deletedBy',
+            'order'
         ])
             ->when($startDate && $endDate, fn($q) => $q->whereBetween('created_at', [$startDate, $endDate]))
             ->when($userId, fn($q) => $q->where('deleted_by', $userId))
@@ -938,6 +956,7 @@ class OthersStatisticsController extends Controller
         $rawDefectiveDrinks = DeletedOrderRestaurantDrink::with([
             'drinkConfig',
             'deleter',
+            'order'
         ])
             ->when($startDate && $endDate, fn($q) => $q->whereBetween('created_at', [$startDate, $endDate]))
             ->when($userId, fn($q) => $q->where('deleted_by', $userId))

@@ -10,6 +10,8 @@ use App\Enums\PaymentOrderMenusStatus;
 use App\Enums\PurchaseOrdersStatus;
 use App\Enums\TypeClientsForPaiment;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Support\Facades\Log;
@@ -86,6 +88,7 @@ class OrderMenuRestaurant extends Model
         'room_service_type',
         'is_used_restaurant_rooms',
         'module',
+        'defective_by',
     ];
 
     /**
@@ -482,5 +485,20 @@ class OrderMenuRestaurant extends Model
     {
         return $this->belongsTo(RoomService::class, 'room_service_uuid', 'uuid');
     }
+
+    public function deletedItems(): HasMany
+    {
+        return $this->hasMany(
+            DeletedOrderMenuRestaurantItem::class,
+            'order_menu_restaurant_uuid',
+            'uuid'
+        );
+    }
+    public function defectiveBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'defective_by');
+    }
+
+
 
 }

@@ -84,11 +84,29 @@ class StockAdjustmentController extends Controller
     }
 
     /**
-     * Display a listing of the resource.
-     * @permission StockAdjustmentController::store
+     * Create a stock adjustment for damaged items (avarie).
+     * @permission StockAdjustmentController::storeAvarie
      * @code STOCK
-     * @permission_desc Créer une régularisation de stocks
+     * @permission_desc Créer une régularisation de stocks en avarie
      */
+    public function storeAvarie() {}
+
+    /**
+     * Create a stock adjustment for stock increase (augmentation).
+     * @permission StockAdjustmentController::storeIncrease
+     * @code STOCK
+     * @permission_desc Créer une régularisation de stocks en augmentation
+     */
+    public function storeIncrease() {}
+
+    /**
+     * Create a stock adjustment for stock decrease (suppression).
+     * @permission StockAdjustmentController::storeDecrease
+     * @code STOCK
+     * @permission_desc Créer une régularisation de stocks en suppression
+     */
+    public function storeDecrease() {}
+
     public function store(Request $request)
     {
         $auth = auth()->user();
@@ -106,6 +124,22 @@ class StockAdjustmentController extends Controller
             'items.*.product_uuid'  => 'required|exists:produits,uuid',
             'items.*.quantity'      => 'required|integer|min:1',
         ]);
+        $actionValue = (int) $data['action'];
+
+        $requiredPermission = match ($actionValue) {
+            StockAdjustmentAction::AVARIE->value           => 'StockAdjustmentController::storeAvarie',
+            StockAdjustmentAction::AJUSTEMENT_PLUS->value  => 'StockAdjustmentController::storeIncrease',
+            StockAdjustmentAction::AJUSTEMENT_MOINS->value => 'StockAdjustmentController::storeDecrease',
+            default                                        => null,
+        };
+
+        if (!$auth || !$requiredPermission || !$auth->can($requiredPermission)) {
+            return response()->json([
+                'status'              => 'error',
+                'message'             => 'Vous n\'avez pas la permission d\'effectuer cette régularisation de stock.',
+                'permission_required' => $requiredPermission,
+            ], 403);
+        }
 
         DB::beginTransaction();
 
@@ -197,6 +231,23 @@ class StockAdjustmentController extends Controller
             'items.*.quantity'     => 'required|integer|min:1',
         ]);
 
+        $actionValue = (int) $data['action'];
+
+        $requiredPermission = match ($actionValue) {
+            StockAdjustmentAction::AVARIE->value           => 'StockAdjustmentController::storeAvarie',
+            StockAdjustmentAction::AJUSTEMENT_PLUS->value  => 'StockAdjustmentController::storeIncrease',
+            StockAdjustmentAction::AJUSTEMENT_MOINS->value => 'StockAdjustmentController::storeDecrease',
+            default                                        => null,
+        };
+
+        if (!$auth || !$requiredPermission || !$auth->can($requiredPermission)) {
+            return response()->json([
+                'status'              => 'error',
+                'message'             => 'Vous n\'avez pas la permission d\'effectuer cette régularisation de stock.',
+                'permission_required' => $requiredPermission,
+            ], 403);
+        }
+
         DB::beginTransaction();
 
         try {
@@ -264,13 +315,24 @@ class StockAdjustmentController extends Controller
         $perPage = $request->input('limit', 25);
         $page = $request->input('page', 1);
 
+        $allowedActions = collect([
+            StockAdjustmentAction::AVARIE->value           => 'StockAdjustmentController::storeAvarie',
+            StockAdjustmentAction::AJUSTEMENT_PLUS->value  => 'StockAdjustmentController::storeIncrease',
+            StockAdjustmentAction::AJUSTEMENT_MOINS->value => 'StockAdjustmentController::storeDecrease',
+        ])
+            ->filter(fn(string $permission) => $auth && $auth->can($permission))
+            ->keys()
+            ->map(fn($val) => (int) $val)
+            ->values()
+            ->all();
+
         $stock_adjustment = StockAdjustment::with([
             'warehouse',
             'items.product',
             'creator',
             'updater',
             'validator',
-        ]);
+        ])->whereIn('action', $allowedActions);
         if ($request->filled('status')) {
             $stock_adjustment->where('status', $request->status);
         }
