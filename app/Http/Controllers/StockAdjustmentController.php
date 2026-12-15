@@ -303,12 +303,31 @@ class StockAdjustmentController extends Controller
         }
     }
 
+
     /**
-     * Display a listing of the resource.
-     * @permission StockAdjustmentController::index
+     * Create a stock adjustment for damaged items (avarie).
+     * @permission StockAdjustmentController::indexAvarie
      * @code STOCK
-     * @permission_desc Afficher la liste des régularisations de stocks
+     * @permission_desc Afficher la liste des régularisations de stocks en avarie
      */
+    public function indexAvarie() {}
+
+    /**
+     * Create a stock adjustment for stock increase (augmentation).
+     * @permission StockAdjustmentController::indexIncrease
+     * @code STOCK
+     * @permission_desc Afficher la liste des régularisations de stocks en augmentation
+     */
+    public function indexIncrease() {}
+
+    /**
+     * Create a stock adjustment for stock decrease (suppression).
+     * @permission StockAdjustmentController::indexDecrease
+     * @code STOCK
+     * @permission_desc Afficher la liste des régularisations de stocks en suppression
+     */
+    public function indexDecrease() {}
+
     public function index(Request $request)
     {
         $auth = auth()->user();
@@ -316,9 +335,9 @@ class StockAdjustmentController extends Controller
         $page = $request->input('page', 1);
 
         $allowedActions = collect([
-            StockAdjustmentAction::AVARIE->value           => 'StockAdjustmentController::storeAvarie',
-            StockAdjustmentAction::AJUSTEMENT_PLUS->value  => 'StockAdjustmentController::storeIncrease',
-            StockAdjustmentAction::AJUSTEMENT_MOINS->value => 'StockAdjustmentController::storeDecrease',
+            StockAdjustmentAction::AVARIE->value           => 'StockAdjustmentController::indexAvarie',
+            StockAdjustmentAction::AJUSTEMENT_PLUS->value  => 'StockAdjustmentController::indexIncrease',
+            StockAdjustmentAction::AJUSTEMENT_MOINS->value => 'StockAdjustmentController::indexDecrease',
         ])
             ->filter(fn(string $permission) => $auth && $auth->can($permission))
             ->keys()

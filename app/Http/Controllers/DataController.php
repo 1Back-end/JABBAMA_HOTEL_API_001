@@ -18,7 +18,9 @@ class DataController extends Controller
 
     public function getCompleteMainCouranteData(Request $request)
     {
-        $date = $request->filled('date') ? Carbon::parse($request->date)->toDateString() : now()->toDateString();
+        $date = $request->filled('date')
+            ? Carbon::parse($request->date)->toDateString()
+            : now()->toDateString();
 
         try {
             $orders = OrderMenuRestaurant::whereDate('created_at', $date)
@@ -33,9 +35,9 @@ class DataController extends Controller
                     'drinks.drinkConfig.product',
                     'free_client_for_restaurant:uuid,full_name',
                     'partners_restaurant:uuid,full_name',
+                    'roomService:uuid,prices',
                 ])
                 ->get();
-
 
             $facturedOrders = $orders->where('status', MenuOrderStatus::FACTURATE->value);
 
@@ -57,10 +59,12 @@ class DataController extends Controller
 
             $countNotTraited = $orders->where('status', '!=', MenuOrderStatus::FACTURATE->value)->count();
 
-            $roomServiceOrders = $facturedOrders->where('is_room_service', true);
-            $totalRoomServiceQuantity = (int) $roomServiceOrders->sum('quantity_for_room_service');
+            $roomServiceOrders = $facturedOrders->filter(fn($order) => (bool) $order->is_room_service);
+            $totalRoomServiceQuantity = (int) $roomServiceOrders->sum(fn($order) => (int) ($order->quantity_for_room_service ?? 0));
             $totalRoomServiceAmount = (int) $roomServiceOrders->sum(function ($order) {
-                return (int)($order->price_for_room_service ?? 0) * (int)($order->quantity_for_room_service ?? 0);
+                $qty = (int) ($order->quantity_for_room_service ?? 0);
+                $pu  = (int) ($order->price_for_room_service ?? 0);
+                return $pu * $qty;
             });
 
             $totalBar = (float) $facturedOrders->sum('total_drinks');
@@ -72,10 +76,12 @@ class DataController extends Controller
             $categoriesCounts = [];
 
             foreach ($facturedOrders as $order) {
-                $catName = $order->salesCategory ? strtoupper($order->salesCategory->name) : 'AUTRES';
+                $catName = $order->salesCategory
+                    ? strtoupper($order->salesCategory->name)
+                    : 'AUTRES';
 
                 $validItems = $order->items->filter(function ($item) {
-                    return $item->menu && !$item->menu->is_generated_from_complement;
+                    return $item->menu && !(bool) $item->menu->is_generated_from_complement;
                 });
 
                 if (!isset($categoriesTotals[$catName])) {
@@ -87,16 +93,19 @@ class DataController extends Controller
                 $categoriesCounts[$catName] += (int) $validItems->sum('quantity_exactly');
             }
 
-            $totalDiversOrder = 0;
+            $totalDiversOrder = 0.0;
             $totalQuantityDivers = 0;
 
             foreach ($facturedOrders as $order) {
                 $diversItems = $order->items->filter(function ($item) {
-                    return $item->menu && (bool)$item->menu->is_generated_from_complement === true;
+                    return $item->menu && (bool) $item->menu->is_generated_from_complement === true;
                 });
 
                 foreach ($diversItems as $item) {
-                    $totalDiversOrder += (float) ($item->total_price ?? (($item->unit_price ?? 0) * ($item->quantity_exactly ?? 0)));
+                    $totalDiversOrder += (float) (
+                        $item->total_price
+                        ?? (((float) ($item->unit_price ?? 0)) * ((int) ($item->quantity_exactly ?? 0)))
+                    );
                 }
                 $totalQuantityDivers += (int) $diversItems->sum('quantity_exactly');
             }
@@ -105,30 +114,49 @@ class DataController extends Controller
             $debiteursOrders = [];
 
             foreach ($facturedOrders as $order) {
-                $categoryName = $order->salesCategory ? strtoupper($order->salesCategory->name) : 'AUTRES';
-                $roomServicePrice = (int) ($order->price_for_room_service ?? 0) * (int) ($order->quantity_for_room_service ?? 0);
-                $roomServiceQuantity = (int) ($order->quantity_for_room_service ?? 0);
-                $roomServiceUnitPrice = (int) ($order->price_for_room_service ?? 0);
+                $categoryName = $order->salesCategory
+                    ? strtoupper($order->salesCategory->name)
+                    : 'AUTRES';
 
-                $clientName =$order->full_name_for_client_free
+                $isRoomService        = (bool) $order->is_room_service;
+                $roomServiceQuantity  = (int) ($order->quantity_for_room_service ?? 0);
+                $roomServiceUnitPrice = (int) ($order->price_for_room_service ?? 0);
+                $roomServicePrice     = $roomServiceUnitPrice * $roomServiceQuantity;
+
+                $roomServiceItem = ($isRoomService && ($roomServiceQuantity > 0 || $roomServicePrice > 0))
+                    ? [
+                        'menu' => 'ROOM SERVICE',
+                        'qty'  => $roomServiceQuantity,
+                        'pu'   => $roomServiceUnitPrice,
+                        'pt'   => $roomServicePrice,
+                    ]
+                    : null;
+
+                $clientName = $order->full_name_for_client_free
                     ?: ($order->free_client_for_restaurant?->full_name
                         ?: ($order->partners_restaurant?->full_name ?? ''));
 
                 $formattedItems = $order->items
-                    ->filter(fn($item) => $item->menu && !$item->menu->is_generated_from_complement)
+                    ->filter(fn($item) => $item->menu && !(bool) $item->menu->is_generated_from_complement)
                     ->map(fn($item) => [
-                        'menu' => $item->menu?->name,
-                        'quantity' => $item->quantity_exactly,
-                        'unit_price' => $item->unit_price,
-                        'total_price' => $item->total_price,
-                    ]);
+                        'menu'        => $item->menu?->name,
+                        'quantity'    => (int) ($item->quantity_exactly ?? 0),
+                        'unit_price'  => (float) ($item->unit_price ?? 0),
+                        'total_price' => (float) ($item->total_price ?? 0),
+                    ])
+                    ->values()
+                    ->all();
+
+                if ($roomServiceItem !== null) {
+                    $formattedItems[] = $roomServiceItem;
+                }
 
                 $formattedDrinks = $order->drinks->map(fn($drink) => [
-                    'menu' => $drink->drinkConfig?->display_name ?? 'Boisson',
-                    'quantity' => $drink->quantity_exactly,
-                    'unit_price' => $drink->unit_price,
-                    'total_price' => $drink->total_price,
-                ]);
+                    'menu'        => $drink->drinkConfig?->display_name ?? 'Boisson',
+                    'quantity'    => (int) ($drink->quantity_exactly ?? 0),
+                    'unit_price'  => (float) ($drink->unit_price ?? 0),
+                    'total_price' => (float) ($drink->total_price ?? 0),
+                ])->values()->all();
 
                 $paymentMethods = [];
                 if ($order->payment && $order->payment->regulations) {
@@ -136,85 +164,89 @@ class DataController extends Controller
                         ->groupBy(fn($reg) => $reg->method->name ?? 'Inconnu')
                         ->map(fn($group, $methodName) => [
                             'method_name' => $methodName,
-                            'amount' => $group->sum('amount'),
+                            'amount'      => (float) $group->sum('amount'),
                         ])
                         ->values()
                         ->all();
                 }
 
                 $formattedOrders[] = [
-                    'uuid' => $order->uuid,
-                    'code_facture' => $order->code,
-                    'no_table' => $order->restaurantTable->table_number ?? '',
-                    'chambre' => $order->restaurant_room->rooms_number ?? '',
-                    'client_name' => $clientName,
-                    'payment_mode' => $order->status_payment_label ?? '',
-                    'regulation_status' => $order->status_payment_label,
-                    'payment_status' => $order->regulation_status,
-                    'total_amount' => $order->total_order ?? 0,
-                    'price_for_room_service' => $roomServicePrice,
-                    'quantity_for_room_service' => $roomServiceQuantity,
-                    'unit_price_for_room_service' => $roomServiceUnitPrice,
-                    'payment_methods' => $paymentMethods,
-                    'sales_category' => $categoryName,
-                    'type_clients_for_payment' => TypeClientsForPaiment::safeLabel($order->type_clients_for_payment),
-                    'items' => $formattedItems->values()->all(),
-                    'drinks' => $formattedDrinks->values()->all()
+                    'uuid'                         => $order->uuid,
+                    'code_facture'                 => $order->code,
+                    'no_table'                     => $order->restaurantTable->table_number ?? '',
+                    'chambre'                      => $order->restaurant_room->rooms_number ?? '',
+                    'client_name'                  => $clientName,
+                    'payment_mode'                 => $order->status_payment_label ?? '',
+                    'regulation_status'            => $order->status_payment_label,
+                    'payment_status'               => $order->regulation_status,
+                    'total_amount'                 => (float) ($order->total_order ?? 0),
+                    'is_room_service'              => $isRoomService,
+                    'price_for_room_service'       => $roomServicePrice,
+                    'quantity_for_room_service'    => $roomServiceQuantity,
+                    'unit_price_for_room_service'  => $roomServiceUnitPrice,
+                    'room_service_item'            => $roomServiceItem,
+                    'payment_methods'              => $paymentMethods,
+                    'sales_category'               => $categoryName,
+                    'type_clients_for_payment'     => TypeClientsForPaiment::safeLabel($order->type_clients_for_payment),
+                    'items'                        => $formattedItems,
+                    'drinks'                       => $formattedDrinks,
                 ];
 
-                $debiteurItems = $order->items->filter(fn($item) => $item->menu && (bool)$item->menu->is_generated_from_complement === true);
+                $debiteurItems = $order->items->filter(
+                    fn($item) => $item->menu && (bool) $item->menu->is_generated_from_complement === true
+                );
+
                 if ($debiteurItems->isNotEmpty()) {
                     $formattedDebiteurItems = $debiteurItems->map(fn($item) => [
-                        'menu' => $item->menu?->name,
-                        'quantity' => $item->quantity_exactly,
-                        'unit_price' => $item->unit_price,
-                        'total_price' => $item->total_price,
-                    ]);
+                        'menu'        => $item->menu?->name,
+                        'quantity'    => (int) ($item->quantity_exactly ?? 0),
+                        'unit_price'  => (float) ($item->unit_price ?? 0),
+                        'total_price' => (float) ($item->total_price ?? 0),
+                    ])->values()->all();
 
                     $debiteursOrders[] = [
-                        'uuid' => $order->uuid,
-                        'code_facture' => $order->code,
-
-                        'no_table' => $order->restaurantTable->table_number ?? '',
-                        'chambre' => $order->restaurant_room->rooms_number ?? '',
-                        'sales_category' => $categoryName,
-                        'price_for_room_service' => $roomServicePrice,
+                        'uuid'                      => $order->uuid,
+                        'code_facture'              => $order->code,
+                        'no_table'                  => $order->restaurantTable->table_number ?? '',
+                        'chambre'                   => $order->restaurant_room->rooms_number ?? '',
+                        'sales_category'            => $categoryName,
+                        'is_room_service'           => $isRoomService,
+                        'price_for_room_service'    => $roomServicePrice,
                         'quantity_for_room_service' => $roomServiceQuantity,
-                        'items' => $formattedDebiteurItems->values()->all(),
+                        'room_service_item'         => $roomServiceItem,
+                        'items'                     => $formattedDebiteurItems,
                     ];
                 }
             }
 
-
             return response()->json([
-                'success' => true,
-                'date' => $date,
-                'total_gle' => $totalGle,
-                'total_encaissement' => $totalEncaissement,
-                'total_not_paid' => $totalNotPaid,
-                'total_bar' => $totalBar,
-                'count_bar' => $countBar,
-                'total_order' => $totalDiversOrder,
-                'count_order' => $totalQuantityDivers,
-                'total_room_service_quantity' => $totalRoomServiceQuantity,
-                'total_room_service_amount' => $totalRoomServiceAmount,
-                'count_not_traited' => $countNotTraited,
-                'totals_by_category' => $categoriesTotals,
-                'counts_by_category' => $categoriesCounts,
-                'summary_counts' => [
+                'success'                      => true,
+                'date'                         => $date,
+                'total_gle'                    => $totalGle,
+                'total_encaissement'           => $totalEncaissement,
+                'total_not_paid'               => $totalNotPaid,
+                'total_bar'                    => $totalBar,
+                'count_bar'                    => $countBar,
+                'total_order'                  => $totalDiversOrder,
+                'count_order'                  => $totalQuantityDivers,
+                'total_room_service_quantity'  => $totalRoomServiceQuantity,
+                'total_room_service_amount'    => $totalRoomServiceAmount,
+                'count_not_traited'            => $countNotTraited,
+                'totals_by_category'           => $categoriesTotals,
+                'counts_by_category'           => $categoriesCounts,
+                'summary_counts'               => [
                     'total_room_service' => $totalRoomServiceAmount,
-                    'bar' => $totalBar,
-                    'by_category' => $categoriesCounts
+                    'bar'                => $totalBar,
+                    'by_category'        => $categoriesCounts,
                 ],
-                'orders' => $formattedOrders,
-                'debiteurs' => $debiteursOrders
+                'orders'                       => $formattedOrders,
+                'debiteurs'                    => $debiteursOrders,
             ], 200);
-
         } catch (\Exception $e) {
             return response()->json([
                 'success' => false,
-                'message' => "Erreur lors de la récupération globale de la main courante.",
-                'error' => $e->getMessage()
+                'message' => 'Erreur lors de la récupération globale de la main courante.',
+                'error'   => $e->getMessage(),
             ], 500);
         }
     }

@@ -35,7 +35,7 @@ enum MenuOrderStatus : string
             self::DELIVERED => 'Servi',
             self::PARTIAL_DELIVERED => 'Servi partiellement',
             self::TOTAL_DELIVERED => 'Prêt',
-            self::DEFECTIVE => 'Défectieux',
+            self::DEFECTIVE => 'Défectueux',
             self::REJECTED_AFTER_VALIDATION => 'Rejet du servi(s)',
             self::FACTURATE => 'Facturé',
             self::PAID           => 'Réglé',

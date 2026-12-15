@@ -39,7 +39,7 @@ enum OrderMenuRestaurantItemStatus: string
             self::REJECTED_FOR_NEW_UPDATE => 'Rejet du prêt',
             self::IN_PREPARATION => 'En cours de préparation',
             self::PARTIAL_COMPLETED => 'Prêt partiellement',
-            self::DEFECTIVE => 'Défectieux',
+            self::DEFECTIVE => 'Défectueux',
             self::REJECTED_AFTER_VALIDATION => 'Rejet du servi(s)',
             self::FACTURATE => 'Facturée',
         };

@@ -295,6 +295,9 @@ class RestaurantExpenseController extends Controller
         try {
             $expenseTitleEnum = ExpenseTitleEnum::AUTRES;
             $expenseSlug = ExpenseTitleEnum::AUTRES->value;
+            $paymentSlug = method_exists($expenseTitleEnum, 'getExpenseTitle')
+                ? $expenseTitleEnum->getExpenseTitle('AUTRES')
+                : $expenseSlug;
 
             if ($request->filled('restaurant_expense_family_uuid')) {
                 $currentFamilyUuid = $request->restaurant_expense_family_uuid;
@@ -312,18 +315,26 @@ class RestaurantExpenseController extends Controller
                         if ($family->indexation === \App\Enums\CashReceiptType::CONSOMMATION_BAR->value) {
                             $expenseTitleEnum = ExpenseTitleEnum::BAR;
                             $expenseSlug = ExpenseTitleEnum::BAR->value;
-                            $paymentSlug = $expenseTitleEnum->getExpenseTitle('BAR');
-                        } elseif ($family->indexation === \App\Enums\CashReceiptType::CONSOMMATION_RESTAURANT->value) {
+                            $paymentSlug = method_exists($expenseTitleEnum, 'getExpenseTitle')
+                                ? $expenseTitleEnum->getExpenseTitle('BAR')
+                                : $expenseSlug;
+                            break;
+                        }
+
+                        if ($family->indexation === \App\Enums\CashReceiptType::CONSOMMATION_RESTAURANT->value) {
                             $expenseTitleEnum = ExpenseTitleEnum::RESTO;
                             $expenseSlug = ExpenseTitleEnum::RESTO->value;
-                            $paymentSlug = $expenseTitleEnum->getExpenseTitle('RESTO');
+                            $paymentSlug = method_exists($expenseTitleEnum, 'getExpenseTitle')
+                                ? $expenseTitleEnum->getExpenseTitle('RESTO')
+                                : $expenseSlug;
+                            break;
                         }
-                        break;
                     }
 
-                    $currentFamilyUuid = $family->parent_uuid;
+                    $currentFamilyUuid = $family->parent_uuid ?? null;
                 }
             }
+
             $expense->update([
                 'restaurant_expense_type_uuid'   => $request->restaurant_expense_type_uuid,
                 'restaurant_expense_family_uuid' => $request->restaurant_expense_family_uuid,
@@ -416,23 +427,22 @@ class RestaurantExpenseController extends Controller
                 'message' => 'Dépense mise à jour avec succès.',
                 'data'    => [
                     'expense'    => $expense->load('medias'),
-                    'regulation' => $regulation
-                ]
+                    'regulation' => $regulation,
+                ],
             ], 200);
-
         } catch (\Throwable $e) {
             DB::rollBack();
 
-            Log::error("Erreur lors de la mise à jour de la dépense : " . $e->getMessage(), [
+            Log::error('Erreur lors de la mise à jour de la dépense : ' . $e->getMessage(), [
                 'exception' => $e,
                 'uuid'      => $uuid,
                 'payload'   => $request->all(),
-                'user_id'   => $auth?->id
+                'user_id'   => $auth?->id,
             ]);
 
             return response()->json([
                 'success' => false,
-                'message' => "Erreur lors de la mise à jour",
+                'message' => 'Erreur lors de la mise à jour',
                 'error'   => $e->getMessage(),
             ], 500);
         }

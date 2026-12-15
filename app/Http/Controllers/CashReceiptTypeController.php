@@ -713,7 +713,7 @@ class CashReceiptTypeController extends Controller
     public function getFamiliesGrouped()
     {
         $families = CashReceiptFamily::where('is_used', true)
-            ->whereNull('indexation')
+            ->where('indexation', 'AUTRES')
             ->whereNull('parent_uuid')
             ->with(['childrenRecursive' => function ($query) {
                 $query->where('is_used', true)

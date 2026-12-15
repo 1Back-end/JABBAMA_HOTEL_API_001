@@ -40,11 +40,12 @@ class OtherCashInController extends Controller
             'medias'
         ]);
 
-        $query->when($request->filled('date'), function ($q) use ($request) {
-            $q->whereDate('created_at', $request->date);
-        }, function ($q) {
-            $q->whereDate('created_at', today());
-        });
+        if ($request->filled('date')) {
+            $formattedDate = \Illuminate\Support\Carbon::createFromFormat('d-m-Y', $request->date)->format('Y-m-d');
+            $query->whereDate('created_at', $formattedDate);
+        } else {
+            $query->whereDate('created_at', today());
+        }
 
         $query->when(trim($request->input('search')), function ($q, $search) {
             $q->where(function ($subQ) use ($search) {
@@ -84,12 +85,15 @@ class OtherCashInController extends Controller
             'regulation_method_uuid' => 'required|uuid|exists:regulation_methods,uuid',
             'cash_receipt_family_uuid' => 'nullable|uuid|exists:cash_receipt_families,uuid',
             'family_hierarchy_uuids' => 'nullable|array',
-            'date' => 'nullable|date',
+            'date'                     => 'nullable|date_format:d-m-Y',
             'attachment' => 'nullable|file|mimes:jpg,jpeg,png,pdf|max:2048',
         ]);
 
         return DB::transaction(function () use ($request, $validated) {
-            $recordDate = isset($validated['date']) ? $validated['date'] . ' ' . now()->format('H:i:s') : now();
+            $now = Carbon::now();
+            $recordDate = !empty($validated['date'])
+                ? Carbon::createFromFormat('d-m-Y', $validated['date'])->setTimeFrom($now)
+                : $now;
 
             $otherCashIn = OtherCashIn::create([
                 'name' => $validated['name'],
@@ -178,12 +182,15 @@ class OtherCashInController extends Controller
             'regulation_method_uuid' => 'required|uuid|exists:regulation_methods,uuid',
             'cash_receipt_family_uuid' => 'nullable|uuid|exists:cash_receipt_families,uuid',
             'family_hierarchy_uuids' => 'nullable|array',
-            'date' => 'nullable|date',
+            'date'                     => 'nullable|date_format:d-m-Y',
             'attachment' => 'nullable|file|mimes:jpg,jpeg,png,pdf|max:2048',
         ]);
 
         return DB::transaction(function () use ($request, $validated, $otherCashIn) {
-            $recordDate = isset($validated['date']) ? $validated['date'] . ' ' . now()->format('H:i:s') : $otherCashIn->created_at;
+            $now = Carbon::now();
+            $recordDate = !empty($validated['date'])
+                ? Carbon::createFromFormat('d-m-Y', $validated['date'])->setTimeFrom($now)
+                : $now;
 
             $otherCashIn->update([
                 'name' => $validated['name'],

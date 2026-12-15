@@ -2746,7 +2746,6 @@ class OrderMenuRestaurantController extends Controller
 
 
             $inputDate = $validated['order_menu_restaurant_date'] ?? null;
-
             if ($inputDate) {
                 $orderDate = Carbon::parse($inputDate)->setTimeFrom(now());
             } else {
@@ -4821,7 +4820,6 @@ class OrderMenuRestaurantController extends Controller
     {
         $requiredQty = (int) $item->quantity_exactly;
 
-        // 🔹 récupérer toutes les quantités en 1 seule requête
         $allStatuses = $item->statuses()
             ->whereNull('deleted_at')
             ->get()
@@ -4848,7 +4846,6 @@ class OrderMenuRestaurantController extends Controller
 
             $picked = $this->pickByMaxWithPriority($statuses);
 
-            // 🔥 TOTAL_DELIVERED
             if ($picked === OrderMenuRestaurantItemStatus::TOTAL_DELIVERED->value) {
                 $qty = $allStatuses[$picked] ?? 0;
                 if ($qty === $requiredQty && $requiredQty > 0) {
@@ -4906,9 +4903,6 @@ class OrderMenuRestaurantController extends Controller
 
         $diffQty = $newQty - $oldQty;
 
-        /**
-         * 🔥 RECALCUL STATUT (NE PAS FORCER TRANSFERRED)
-         */
         $deliveredQty = (int) $item->statuses()
             ->where('status', OrderMenuRestaurantItemStatus::DELIVERED->value)
             ->whereNull('deleted_at')
@@ -4922,9 +4916,6 @@ class OrderMenuRestaurantController extends Controller
             $newStatus = OrderMenuRestaurantItemStatus::TRANSFERRED->value;
         }
 
-        /**
-         * 🔹 UPDATE ITEM
-         */
         $item->update([
             'quantity' => $newQty,
             'quantity_exactly' => $newQty,
@@ -4933,9 +4924,6 @@ class OrderMenuRestaurantController extends Controller
             'updated_by' => $auth->id,
         ]);
 
-        /**
-         * 🔄 GESTION STOCK
-         */
         if ($diffQty !== 0) {
 
             $components = MenuOrderItem::where('menus_restaurant_uuid', $menu->uuid)->get();
@@ -4945,7 +4933,6 @@ class OrderMenuRestaurantController extends Controller
                 $qty = $diffQty * $comp->quantity_used;
 
                 if ($diffQty > 0) {
-                    // 🔺 AUGMENTATION → réservation
                     $this->reserveStock(
                         $order->uuid,
                         $item->uuid,
@@ -4957,7 +4944,6 @@ class OrderMenuRestaurantController extends Controller
                         $qty
                     );
                 } else {
-                    // 🔻 DIMINUTION → libération
                     $this->releaseStock(
                         $order->uuid,
                         $item->uuid,
@@ -8634,16 +8620,14 @@ class OrderMenuRestaurantController extends Controller
                 $reason = $data['reason'];
                 $qtyToCancel = (int) $data['quantity_to_deliver'];
 
-                // 1. GESTION DES STATUTS (Historique inclus)
                 $this->rejectFromTotalDelivered($item, $qtyToCancel, $auth,$order);
 
-                // 2. RESTAURATION DE L'ITEM PARENT
                 $actuallyDelivered = (int) $item->quantity_delivered;
                 $restoreAmount = min($qtyToCancel, $actuallyDelivered);
 
                 if ($restoreAmount > 0) {
-                    $item->quantity_delivered -= $restoreAmount; // 2 - 1 = 1 ✅
-                    $item->quantity_final_used -= $restoreAmount; // idem
+                    $item->quantity_delivered -= $restoreAmount;
+                    $item->quantity_final_used -= $restoreAmount;
                     $item->quantity += $restoreAmount; // 1 + 1 = 2 ✅
                     Log::info("Annulation du menu {$item->menu->name} ({$item->uuid}): qty annulée = {$restoreAmount}, quantity_delivered = {$item->quantity_delivered}, quantity_final_used = {$item->quantity_final_used}, quantity restante = {$item->quantity}");
                 }
@@ -9030,7 +9014,6 @@ class OrderMenuRestaurantController extends Controller
             return;
         }
 
-        // --- 1. LOGIQUE PRIORITAIRE : SOMME DES QUANTITÉS LIVRÉES ---
         $allDelivered = $allItems->every(function ($item) {
             $deliveredQty = (int) $item->statuses()
                 ->where('status', OrderMenuRestaurantItemStatus::DELIVERED->value)
@@ -10937,9 +10920,16 @@ class OrderMenuRestaurantController extends Controller
     {
         $auth = auth()->user();
 
-        $date = $request->filled('date')
-            ? Carbon::createFromFormat('d-m-Y', $request->date)->toDateString()
-            : now()->toDateString();
+        $date = now()->toDateString();
+        if ($request->filled('date')) {
+            try {
+                $date = Carbon::createFromFormat('d-m-Y', $request->date)->toDateString();
+            } catch (\Exception $e) {
+                $date = Carbon::parse($request->date)->toDateString();
+            }
+        }
+        $todayCarbon = Carbon::today();
+        $today = $todayCarbon->format('d-m-Y');
 
         $perPage = (int) $request->input('limit', 25);
         $page = (int) $request->input('page', 1);
@@ -10994,7 +10984,7 @@ class OrderMenuRestaurantController extends Controller
             }
         }
 
-        $query->whereDate('created_at', '<', Carbon::today());
+        $query->whereDate('created_at', '<', $todayCarbon);
 
         if ($request->filled('client_type')) {
             $clientType = $request->client_type;
@@ -11052,7 +11042,7 @@ class OrderMenuRestaurantController extends Controller
             PaymentOrderMenusStatus::NOT_PAID->value,
             PaymentOrderMenusStatus::FACTURATE->value,
         ])
-            ->whereDate('created_at', '<', Carbon::today());
+            ->whereDate('created_at', '<', $todayCarbon);
 
         $allInvoicesForGlobalDebt = $globalDebtQuery->with('payment')->get();
         $totalSystemDebt = $allInvoicesForGlobalDebt->sum(function($item) {
