@@ -9161,6 +9161,7 @@ class OrderMenuRestaurantController extends Controller
                         'type' => 'menu',
                         'created_by' => $auth->id,
                     ]);
+                    $item->quantity_in_defective = ((int) ($item->quantity_in_defective ?? 0)) + $take;
                     $remaining -= $take;
                 }
 
@@ -9225,6 +9226,7 @@ class OrderMenuRestaurantController extends Controller
                 }
 
                 $item->update([
+                    'quantity_in_defective' => (int) ($item->quantity_in_defective ?? 0),
                     'status' => OrderMenuRestaurantItemStatus::DEFECTIVE->value,
                     'updated_by' => $auth->id,
                     'is_defective' => true,
@@ -9339,6 +9341,9 @@ class OrderMenuRestaurantController extends Controller
                     ]);
 
                     $defectiveRow->decrement('quantity', $take);
+                    $currentDefectiveQty = (int) ($item->quantity_in_defective ?? 0);
+                    $item->quantity_in_defective = max(0, $currentDefectiveQty - $take);
+                    $item->save();
 
                     OrderMenuRestaurantDefectiveItem::create([
                         'order_menu_restaurant_item_uuid' => $item->uuid,
@@ -9427,6 +9432,7 @@ class OrderMenuRestaurantController extends Controller
                 }
 
                 $item->update([
+                    'quantity_in_defective' => max(0, (int) ($item->quantity_in_defective ?? 0)),
                     'status' => $this->resolveItemStatusFromStatuses($item),
                     'updated_by' => $auth->id,
                     'is_restored' => true,
@@ -9540,11 +9546,15 @@ class OrderMenuRestaurantController extends Controller
                         'updated_by' => $auth->id,
                     ]);
                     $defectiveRow->decrement('quantity', $takeDrinks);
+                    $currentDefectiveQty = (int) ($drink->quantity_in_defective ?? 0);
+                    $drink->quantity_in_defective = max(0, $currentDefectiveQty - $takeDrinks);
+                    $drink->save();
                     $this->syncVirtualStockAndHistory($order, $drink, $history, $takeDrinks, $auth);
                     $remainingToRestore -= $takeDrinks;
                 }
 
                 $drink->update([
+                    'quantity_in_defective' => max(0, (int) ($drink->quantity_in_defective ?? 0)),
                     'status' => $this->resolveDrinkStatusFromStatuses($drink->fresh()),
                     'updated_by' => $auth->id,
                     'is_restored' => true,
@@ -9694,15 +9704,18 @@ class OrderMenuRestaurantController extends Controller
 
         $order = OrderMenuRestaurant::where('uuid', $uuid)->firstOrFail();
 
-        return DB::transaction(function () use ($validated, $auth, $order, $priorityStatuses
-        ) {
+        return DB::transaction(function () use ($validated, $auth, $order, $priorityStatuses) {
 
             foreach ($validated['items'] as $data) {
-                $drink = OrderRestaurantDrink::where('uuid', $data['uuid'])->with(['statuses', 'drinkConfig'])->first();
+                $drink = $order->drinks()
+                    ->where('uuid', $data['uuid'])
+                    ->with(['statuses', 'drinkConfig'])
+                    ->first();
 
-                if (!$drink || !$drink->drinkConfig) {
+                if (!$drink) {
                     continue;
                 }
+
                 $drinkConfig = $drink->drinkConfig;
                 $qtyDrinksToDefect = (int) $data['quantity_to_deliver'];
 
@@ -9767,24 +9780,28 @@ class OrderMenuRestaurantController extends Controller
 
                     $defective->quantity += $takeDrinks;
                     $defective->updated_by = $auth->id;
-
                     $defective->save();
 
-                    $this->updateVirtualStockForDefective(
-                        $order,
-                        $drink,
-                        $drinkConfig,
-                        $takeDrinks,
-                        $statusName,
-                        $data['reason'] ?? null,
-                        $auth
-                    );
+                    if ($drinkConfig) {
+                        $this->updateVirtualStockForDefective(
+                            $order,
+                            $drink,
+                            $drinkConfig,
+                            $takeDrinks,
+                            $statusName,
+                            $data['reason'] ?? null,
+                            $auth
+                        );
+                    }
+
+                    $drink->quantity_in_defective = ((int) ($drink->quantity_in_defective ?? 0)) + $takeDrinks;
 
                     $remainingDrinksToProcess -= $takeDrinks;
                 }
 
                 $drink->update([
                     'status' => OrderMenuRestaurantItemStatus::DEFECTIVE->value,
+                    'quantity_in_defective' => (int) ($drink->quantity_in_defective ?? 0),
                     'updated_by' => $auth->id,
                     'is_defective' => true,
                     'reason_of_defective' => $data['reason'] ?? null,
@@ -9818,7 +9835,7 @@ class OrderMenuRestaurantController extends Controller
 
             return response()->json([
                 'status' => 'success',
-                'message' => 'Stock défectueux mis à jour.',
+                'message' => 'OK',
             ]);
         });
     }

@@ -63,7 +63,8 @@ class OrderRestaurantDrink extends Model
         'snapshot_additional_cost',
         'snapshot_composition_cost',
         'snapshot_complements_cost',
-        'module'
+        'module',
+        'quantity_in_defective'
     ];
 
     protected $casts = [

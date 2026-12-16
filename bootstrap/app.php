@@ -40,6 +40,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'response.time' => \App\Http\Middleware\ApiResponseTimeMiddleware::class,
             'module.license' => \App\Http\Middleware\CheckModuleLicense::class,
             'active.module' => ResolveActiveModuleMiddleware::class,
+            'activity.log' => \App\Http\Middleware\LogControllerActivity::class,
         ]);
 
         $middleware->api([

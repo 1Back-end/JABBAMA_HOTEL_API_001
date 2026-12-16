@@ -19,7 +19,6 @@ class LoginController extends Controller
             "password" => ["required",]
         ]);
 
-        // L'utilisateur doit avoir le role administration
         $user = User::whereLogin($request->login)->first();
 
         if (!$user->hasRole('administration')) {

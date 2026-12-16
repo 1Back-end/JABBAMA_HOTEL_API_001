@@ -89,6 +89,7 @@ class OrderMenuRestaurant extends Model
         'is_used_restaurant_rooms',
         'module',
         'defective_by',
+        'quantity_in_defective'
     ];
 
     /**
