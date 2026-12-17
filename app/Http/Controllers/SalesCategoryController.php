@@ -12,15 +12,13 @@ use Illuminate\Validation\Rule;
  * @permission_category Gestion des rubriques de ventes
  * @permission_module Gestion du restaurant
  * @code_module RESTAURANT
- * @permission_module Gestion du bar
- * @code_module BAR
  */
 class SalesCategoryController extends Controller
 {
     /**
      * Display a listing of the resource.
      * @permission SalesCategoryController::index
-     * @code BAR, RESTAURANT
+     * @code RESTAURANT
      * @permission_desc Afficher la liste des rubriques de ventes
      */
     public function index(Request $request)
@@ -84,7 +82,7 @@ class SalesCategoryController extends Controller
     /**
      * Display a listing of the resource.
      * @permission SalesCategoryController::store
-     * @code BAR, RESTAURANT
+     * @code RESTAURANT
      * @permission_desc Créer une rubrique de ventes
      */
     public function store(Request $request)
@@ -129,7 +127,6 @@ class SalesCategoryController extends Controller
                 }
             }
 
-            // ✔️ Création
             $salesCategory = SalesCategory::create([
                 'code' => Str::slug($validated['name'], '_'),
                 'name' => $validated['name'],
@@ -167,7 +164,7 @@ class SalesCategoryController extends Controller
     /**
      * Display a listing of the resource.
      * @permission SalesCategoryController::update
-     * @code BAR, RESTAURANT
+     * @code RESTAURANT
      * @permission_desc Modifier une rubrique de ventes
      */
     public function update(Request $request, string $uuid)
@@ -263,7 +260,7 @@ class SalesCategoryController extends Controller
     /**
      * Display a listing of the resource.
      * @permission SalesCategoryController::updateStatus
-     * @code BAR, RESTAURANT
+     * @code RESTAURANT
      * @permission_desc Activer/Désactiver une rubrique de ventes
      */
     public function updateStatus(Request $request, string $uuid)
@@ -303,7 +300,7 @@ class SalesCategoryController extends Controller
     /**
      * Display a listing of the resource.
      * @permission SalesCategoryController::show
-     * @code BAR, RESTAURANT
+     * @code RESTAURANT
      * @permission_desc Afficher les détails d'une rubrique de ventes
      */
     public function show(string $uuid)

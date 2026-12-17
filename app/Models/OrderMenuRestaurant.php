@@ -350,6 +350,8 @@ class OrderMenuRestaurant extends Model
         });
     }
 
+
+
     public static function generateCode(): string
     {
         $datePart = now()->format('Ydm');

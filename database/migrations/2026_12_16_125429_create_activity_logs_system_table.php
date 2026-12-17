@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\Schema;
 return new class extends Migration {
     public function up(): void
     {
+        Schema::dropIfExists('activity_logs_system');
         Schema::create('activity_logs_system', function (Blueprint $table) {
             $table->uuid('uuid')->primary();
             $table->foreignId('created_by')

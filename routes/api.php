@@ -102,6 +102,7 @@ Route::middleware(['auth:sanctum'])->group(function () {
         require __DIR__ . '/modules_applications.php';
         require __DIR__ . '/countries.php';
         require __DIR__ . '/license.php';
+        require __DIR__ . '/log_systems.php';
 
     });
 });

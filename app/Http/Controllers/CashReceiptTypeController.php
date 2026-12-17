@@ -710,21 +710,44 @@ class CashReceiptTypeController extends Controller
         ]);
     }
 
-    public function getFamiliesGrouped()
+    public function getFamiliesGrouped(Request $request)
     {
-        $families = CashReceiptFamily::where('is_used', true)
-            ->where('indexation', 'AUTRES')
-            ->whereNull('parent_uuid')
-            ->with(['childrenRecursive' => function ($query) {
-                $query->where('is_used', true)
-                    ->whereNull('indexation');
-            }])
-            ->orderBy('level')
-            ->get();
+        $query = CashReceiptFamily::with([
+            'creator:id,nom_utilisateur',
+            'updater:id,nom_utilisateur',
+            'cashReceiptType',
+        ])->where('indexation', 'AUTRES');
+
+        if ($search = trim((string) $request->input('search', ''))) {
+            $query->where(function ($q) use ($search) {
+                $q->where('uuid', 'like', "%{$search}%")
+                    ->orWhere('name', 'like', "%{$search}%")
+                    ->orWhere('code', 'like', "%{$search}%")
+                    ->orWhere('indexation', 'like', "%{$search}%");
+            });
+        }
+
+        $families = $query->latest()->get();
+
+        $grouped = $families
+            ->filter(fn ($item) => $item->cashReceiptType !== null)
+            ->groupBy(fn ($item) => $item->cashReceiptType->uuid);
+
+        $result = $grouped->map(function ($items) {
+            $items = $items->values();
+            $roots = $items->whereNull('parent_uuid')->values();
+
+            return [
+                'cash_receipt_type' => $items->first()->cashReceiptType,
+                'families'          => $this->buildHierarchy($items, null),
+                'sub_families'      => $this->buildHierarchy($items, null),
+                'items'             => $roots,
+            ];
+        })->values();
 
         return response()->json([
             'success' => true,
-            'data'    => $families,
+            'data'    => $result,
         ]);
     }
 

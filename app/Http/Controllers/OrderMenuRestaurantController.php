@@ -2858,7 +2858,7 @@ class OrderMenuRestaurantController extends Controller
                         'quantity'                        => $orderItem->quantity,
                         'created_by'                      => $auth->id,
                         'updated_by'                      => $auth->id,
-                        'transferred_at'                  => now(),
+                        'transferred_at'                  => $orderDate,
                         'make_transferred_by'             => $auth->id,
                     ]);
 
@@ -2950,7 +2950,7 @@ class OrderMenuRestaurantController extends Controller
                             'quantity' => $quantity,
                             'created_by' => $auth->id,
                             'updated_by' => $auth->id,
-                            'transferred_at' => now(),
+                            'transferred_at' => $orderDate,
                             'make_transferred_by' => $auth->id,
                         ]);
 
@@ -2988,7 +2988,7 @@ class OrderMenuRestaurantController extends Controller
                             'quantity' => $quantityUsed,
                             'created_by' => $auth->id,
                             'updated_by' => $auth->id,
-                            'transferred_at' => now(),
+                            'transferred_at' => $orderDate,
                             'make_transferred_by' => $auth->id,
                         ]);
 
@@ -6373,11 +6373,22 @@ class OrderMenuRestaurantController extends Controller
     {
         $auth = auth()->user();
 
-        $validatedItems = $request->validate([
+        $validatedItems = \Illuminate\Support\Facades\Validator::make($request->json()->all(), [
             '*.item_uuid' => 'required|uuid|exists:orders_menu_restaurant_items,uuid',
             '*.quantity_to_deliver' => 'required|integer|min:1',
             '*.reason' => 'required|string|max:255',
+        ])->validate();
+
+        $request->validate([
+            'date' => 'nullable|date_format:d-m-Y',
         ]);
+
+        $now = now();
+        $sentDate = $validated['date'] ?? $request->input('date');
+
+        $date_or_action = $sentDate
+            ? \Carbon\Carbon::createFromFormat('d-m-Y', $sentDate)->setTime($now->hour, $now->minute, $now->second)
+            : $now;
 
         DB::beginTransaction();
         try {
@@ -6420,7 +6431,7 @@ class OrderMenuRestaurantController extends Controller
                     [
                         'order_menu_restaurant_uuid' => $order->uuid,
                         'quantity' => $rejectedStatus->quantity,
-                        'rejected_at' => now(),
+                        'rejected_at' => $date_or_action,
                         'make_rejected_by' => $auth->id,
                         'updated_by' => $auth->id,
                         'created_by' => $auth->id,
@@ -6429,7 +6440,7 @@ class OrderMenuRestaurantController extends Controller
                 $item->update([
                     'is_rejected' => true,
                     'rejected_by' => $auth->id,
-                    'rejected_at' => now(),
+                    'rejected_at' => $date_or_action,
                     'status'      => OrderMenuRestaurantItemStatus::REJECTED->value,
                     'reason' =>  $reason,
                 ]);
@@ -6550,11 +6561,22 @@ class OrderMenuRestaurantController extends Controller
     {
         $auth = auth()->user();
 
-        $validatedItems = $request->validate([
+        $validatedItems = \Illuminate\Support\Facades\Validator::make($request->json()->all(), [
             '*.drink_uuid' => 'required|uuid|exists:order_restaurannts_drinks,uuid',
             '*.quantity_to_deliver' => 'required|integer|min:1',
             '*.reason' => 'required|string|max:255',
+        ])->validate();
+
+        $request->validate([
+            'date' => 'nullable|date_format:d-m-Y',
         ]);
+
+        $now = now();
+        $sentDate = $request->query('date');
+
+        $date_or_action = $sentDate
+            ? \Carbon\Carbon::createFromFormat('d-m-Y', $sentDate)->setTime($now->hour, $now->minute, $now->second)
+            : $now;
 
         DB::beginTransaction();
 
@@ -6607,7 +6629,7 @@ class OrderMenuRestaurantController extends Controller
                         'order_menu_restaurant_uuid' => $order->uuid,
                         'drink_restaurant_uuid' => $drink->drink_restaurant_uuid,
                         'quantity' => $rejectedStatus->quantity,
-                        'rejected_at' => now(),
+                        'rejected_at' => $date_or_action,
                         'make_rejected_by' => $auth->id,
                         'updated_by' => $auth->id,
                         'created_by' => $auth->id,
@@ -6617,7 +6639,7 @@ class OrderMenuRestaurantController extends Controller
                 $drink->update([
                     'is_rejected' => true,
                     'rejected_by' => $auth->id,
-                    'rejected_at' => now(),
+                    'rejected_at' => $date_or_action,
                     'status' => OrderMenuRestaurantItemStatus::REJECTED->value,
                     'updated_by' => $auth->id,
                     'reason' => $reason
@@ -6691,13 +6713,22 @@ class OrderMenuRestaurantController extends Controller
     public function validateItemMenusInPreparation(Request $request, $uuid)
     {
         $auth = auth()->user();
-        $validated = $request->validate([
+        $validated = \Illuminate\Support\Facades\Validator::make($request->json()->all(), [
             '*.item_uuid' => 'required|uuid|exists:orders_menu_restaurant_items,uuid',
             '*.quantity_to_deliver' => 'required|integer|min:1',
+        ])->validate();
+
+        $request->validate([
+            'date' => 'nullable|date_format:d-m-Y',
         ]);
 
         $order = OrderMenuRestaurant::where('uuid', $uuid)->with(['items.statuses'])->firstOrFail();
         $now = now();
+        $sentDate = $request->query('date');
+
+        $date_or_action = $sentDate
+            ? \Carbon\Carbon::createFromFormat('d-m-Y', $sentDate)->setTime($now->hour, $now->minute, $now->second)
+            : $now;
 
         DB::beginTransaction();
         try {
@@ -6707,7 +6738,6 @@ class OrderMenuRestaurantController extends Controller
 
                 $qtyRequested = (int) $itemData['quantity_to_deliver'];
 
-                // 1. VÉRIFICATION DE SÉCURITÉ
                 $availableQty = $item->statuses()
                     ->whereIn('status', [
                         OrderMenuRestaurantItemStatus::TRANSFERRED->value,
@@ -6722,7 +6752,6 @@ class OrderMenuRestaurantController extends Controller
                     );
                 }
 
-                // 2. DÉDUCTION EN CASCADE DES STATUTS SOURCE
                 $qtyRemainingToProcess = $qtyRequested;
                 $sourceStatuses = [
                     OrderMenuRestaurantItemStatus::TRANSFERRED->value,
@@ -6746,8 +6775,6 @@ class OrderMenuRestaurantController extends Controller
                         $qtyRemainingToProcess -= $take;
                     }
                 }
-
-                // 3. CRÉATION OU MISE À JOUR DU STATUT IN_PREPARATION
                 $prepStatus = $item->statuses()->firstOrCreate(
                     ['status' => OrderMenuRestaurantItemStatus::IN_PREPARATION->value],
                     [
@@ -6758,7 +6785,6 @@ class OrderMenuRestaurantController extends Controller
                     ]
                 );
 
-                // ⚡ recalcul exact des quantités pour éviter l'accumulation infinie
                 $totalInPrep = $item->statuses()
                     ->where('status', OrderMenuRestaurantItemStatus::IN_PREPARATION->value)
                     ->sum('quantity');
@@ -6777,18 +6803,16 @@ class OrderMenuRestaurantController extends Controller
                     [
                         'order_menu_restaurant_uuid' => $order->uuid,
                         'quantity' => $prepStatus->quantity,
-                        'in_preparation_at' => $now,
+                        'in_preparation_at' => $date_or_action,
                         'make_in_preparation_by' => $auth->id,
                         'created_by' => $auth->id,
                         'updated_by' => $auth->id,
                     ]
                 );
 
-
-                // 4. MISE À JOUR DE L'ITEM PARENT
                 $item->update([
                     'status' => OrderMenuRestaurantItemStatus::IN_PREPARATION->value,
-                    'make_in_preparation_at' => $now,
+                    'make_in_preparation_at' => $date_or_action,
                     'updated_by' => $auth->id,
                     'updated_at' => now()
                 ]);
@@ -6812,9 +6836,6 @@ class OrderMenuRestaurantController extends Controller
                 recipientId: $decisionnel->id,
                 updatedBy: $auth->id
             );
-
-
-
             $this->refreshOrderStatus($order);
             DB::commit();
 
@@ -6861,7 +6882,6 @@ class OrderMenuRestaurantController extends Controller
 
                 $qtyToTransfer = (int) $itemData['quantity_to_deliver'];
 
-                // 🔹 récupérer REJECTED
                 $rejected = $item->statuses()->where('status', OrderMenuRestaurantItemStatus::REJECTED->value)->first();
 
                 if (!$rejected || $rejected->quantity <= 0) continue;
@@ -6872,7 +6892,6 @@ class OrderMenuRestaurantController extends Controller
                     );
                 }
 
-                // 🔻 réduire REJECTED
                 $rejected->quantity -= $qtyToTransfer;
                 $rejected->quantity_accumulated = max(0, $rejected->quantity_accumulated - $qtyToTransfer);
                 $rejected->updated_by = $auth->id;
@@ -6895,7 +6914,6 @@ class OrderMenuRestaurantController extends Controller
                 $transferred->updated_by = $auth->id;
                 $transferred->save();
 
-                // 🔥 update item
                 $item->update([
                     'status' => OrderMenuRestaurantItemStatus::TRANSFERRED->value,
                     'updated_by' => $auth->id,
@@ -7227,7 +7245,6 @@ class OrderMenuRestaurantController extends Controller
 
                 $qtyToTransfer = (int) $drinkData['quantity_to_deliver'];
 
-                // 🔹 REJECTED STATUS
                 $rejected = $drink->statuses()
                     ->where('status', OrderMenuRestaurantItemStatus::REJECTED->value)
                     ->first();
@@ -7301,10 +7318,13 @@ class OrderMenuRestaurantController extends Controller
     public function SetDrinksInPreparation(Request $request, $uuid)
     {
         $auth = auth()->user();
-
-        $validated = $request->validate([
+        $validated = \Illuminate\Support\Facades\Validator::make($request->json()->all(), [
             '*.drink_uuid' => 'required|uuid|exists:order_restaurannts_drinks,uuid',
             '*.quantity_to_deliver' => 'required|integer|min:1',
+        ])->validate();
+
+        $request->validate([
+            'date' => 'nullable|date_format:d-m-Y',
         ]);
 
         $order = OrderMenuRestaurant::where('uuid', $uuid)
@@ -7312,6 +7332,11 @@ class OrderMenuRestaurantController extends Controller
             ->firstOrFail();
 
         $now = now();
+        $sentDate = $request->query('date');
+
+        $date_or_action = $sentDate
+            ? \Carbon\Carbon::createFromFormat('d-m-Y', $sentDate)->setTime($now->hour, $now->minute, $now->second)
+            : $now;
 
         DB::beginTransaction();
 
@@ -7337,8 +7362,6 @@ class OrderMenuRestaurantController extends Controller
                         "Erreur sur {$drink->drinkConfig?->drink_name} : demandé ({$qtyRequested}) > disponible ({$availableQty})."
                     );
                 }
-
-                // 🔁 déduction stock statuts sources
                 $qtyRemaining = $qtyRequested;
 
                 $sourceStatuses = [
@@ -7369,8 +7392,6 @@ class OrderMenuRestaurantController extends Controller
                         $qtyRemaining -= $take;
                     }
                 }
-
-                // 🍹 PREPARATION STATUS (SANS PRODUCT)
                 $prepStatus = $drink->statuses()->firstOrCreate(
                     [
                         'order_restaurant_drink_uuid' => $drink->uuid,
@@ -7391,7 +7412,6 @@ class OrderMenuRestaurantController extends Controller
                     'updated_by' => $auth->id
                 ]);
 
-                // 📊 STATISTICS (SANS PRODUCT)
                 StatisticsOrderStatusDrink::updateOrCreate(
                     [
                         'order_menu_restaurant_uuid' => $order->uuid,
@@ -7401,19 +7421,15 @@ class OrderMenuRestaurantController extends Controller
                     [
                         'drink_restaurant_uuid' => $drink->drink_restaurant_uuid,
                         'quantity' => $prepStatus->quantity,
-                        'in_preparation_at' => $now,
+                        'in_preparation_at' => $date_or_action,
                         'make_in_preparation_by' => $auth->id,
                         'created_by' => $auth->id,
                         'updated_by' => $auth->id,
                     ]
                 );
-
-
-
-                // 🍹 UPDATE DRINK
                 $drink->update([
                     'status' => OrderMenuRestaurantItemStatus::IN_PREPARATION->value,
-                    'make_in_preparation_at' => $now,
+                    'make_in_preparation_at' => $date_or_action,
                     'updated_by' => $auth->id
                 ]);
             }
@@ -7546,26 +7562,20 @@ class OrderMenuRestaurantController extends Controller
         }
     }
 
-    private function updateItemStatusFromPreparation(OrderMenuRestaurantItem $item, int $qtyValidated, $auth,OrderMenuRestaurant $order)
+    private function updateItemStatusFromPreparation(OrderMenuRestaurantItem $item, int $qtyValidated, $auth,OrderMenuRestaurant $order,?\Carbon\Carbon $actionDate = null)
     {
-        // 1. Récupération du statut source (Cuisine)
+        $effectiveDate = $actionDate ?? now();
         $prepStatus = $item->statuses()->where('status', OrderMenuRestaurantItemStatus::IN_PREPARATION->value)->first();
 
         if (!$prepStatus || $prepStatus->quantity <= 0) return;
 
-        // Sécurité : on ne peut pas livrer plus que ce qui est en cuisine
         $qtyToProcess = min($qtyValidated, (int)$prepStatus->quantity);
-
-        // Décrémenter la quantité en préparation
         $prepStatus->decrement('quantity', $qtyToProcess);
-
-        // 2. Mise à jour ou création du statut TOTAL_DELIVERED
         $deliveryStatus = $item->statuses()
             ->where('status', OrderMenuRestaurantItemStatus::TOTAL_DELIVERED->value)
             ->first();
 
         if ($deliveryStatus) {
-            // Mise à jour des quantités
             $deliveryStatus->update([
                 'quantity'             => $deliveryStatus->quantity + $qtyToProcess,
                 'quantity_accumulated' => $deliveryStatus->quantity_accumulated + $qtyToProcess,
@@ -7573,7 +7583,6 @@ class OrderMenuRestaurantController extends Controller
             ]);
             $finalQty = $deliveryStatus->quantity;
         } else {
-            // Création du statut TOTAL_DELIVERED si inexistant
             $item->statuses()->create([
                 'status'               => OrderMenuRestaurantItemStatus::TOTAL_DELIVERED->value,
                 'quantity'             => $qtyToProcess,
@@ -7598,7 +7607,7 @@ class OrderMenuRestaurantController extends Controller
             [
                 'order_menu_restaurant_uuid' => $order->uuid,
                 'quantity'                   => $finalQty,
-                'ready_at'               => now(),
+                'ready_at'               => $effectiveDate,
                 'make_ready_by'          => $auth->id,
                 'created_by'                 => $auth->id,
                 'updated_by'                 => $auth->id,
@@ -7607,7 +7616,8 @@ class OrderMenuRestaurantController extends Controller
 
     }
 
-    private function updateDrinkStatusFromPreparation(OrderRestaurantDrink $drink, int $qtyValidated, $auth, OrderMenuRestaurant $order) {
+    private function updateDrinkStatusFromPreparation(OrderRestaurantDrink $drink, int $qtyValidated, $auth, OrderMenuRestaurant $order,?\Carbon\Carbon $actionDate = null) {
+        $effectiveDate = $actionDate ?? now();
         $prepStatus = $drink->statuses()
             ->where('status', OrderMenuRestaurantItemStatus::IN_PREPARATION->value)
             ->first();
@@ -7616,11 +7626,9 @@ class OrderMenuRestaurantController extends Controller
             return;
         }
 
-        // Sécurité
         $qtyToProcess = min($qtyValidated, (int) $prepStatus->quantity);
         $prepStatus->decrement('quantity', $qtyToProcess);
 
-        // 2. Statut TOTAL_DELIVERED
         $deliveryStatus = $drink->statuses()
             ->where('status', OrderMenuRestaurantItemStatus::TOTAL_DELIVERED->value)
             ->first();
@@ -7647,14 +7655,11 @@ class OrderMenuRestaurantController extends Controller
 
             $finalQty = $qtyToProcess;
         }
-
-        // 3. Update drink principal
         $drink->update([
             'status' => OrderMenuRestaurantItemStatus::TOTAL_DELIVERED->value,
             'updated_by' => $auth->id,
         ]);
 
-        // 4. Stats
         StatisticsOrderStatusDrink::updateOrCreate(
             [
                 'order_menu_restaurant_uuid' => $order->uuid,
@@ -7664,7 +7669,7 @@ class OrderMenuRestaurantController extends Controller
             [
                 'product_uuid' => $drink->product_uuid,
                 'quantity' => $finalQty,
-                'ready_at' => now(),
+                'ready_at' => $effectiveDate,
                 'make_ready_by' => $auth->id,
                 'created_by' => $auth->id,
                 'updated_by' => $auth->id,
@@ -7682,7 +7687,7 @@ class OrderMenuRestaurantController extends Controller
     {
         $auth = auth()->user();
 
-        $request->validate([
+        $validated = \Illuminate\Support\Facades\Validator::make($request->json()->all(), [
             '*.item_uuid' => ['required', 'uuid'],
             '*.quantity_to_deliver' => ['required', 'integer', 'min:1'],
         ], [
@@ -7691,21 +7696,29 @@ class OrderMenuRestaurantController extends Controller
             '*.quantity_to_deliver.required' => "La quantité à livrer est obligatoire.",
             '*.quantity_to_deliver.integer' => "La quantité à livrer doit être un nombre entier.",
             '*.quantity_to_deliver.min' => "La quantité à livrer doit être au moins 1.",
+        ])->validate();
+        $request->validate([
+            'date' => 'nullable|date_format:d-m-Y',
         ]);
+
+        $now = now();
+        $sentDate = $request->query('date');
+
+        $date_or_action = $sentDate
+            ? \Carbon\Carbon::createFromFormat('d-m-Y', $sentDate)->setTime($now->hour, $now->minute, $now->second)
+            : $now;
 
         DB::beginTransaction();
 
         try {
-            // 🔹 Charger la commande avec les menus uniquement
             $order = OrderMenuRestaurant::where('uuid', $uuid)->with(['items', 'items.menu'])->firstOrFail();
 
             $allDeliveryLogs = [];
 
-            foreach ($request->all() as $pItem) {
+            foreach ($validated as $pItem) {
                 $itemUuid = $pItem['item_uuid'];
                 $qtyToDeliver = (int) $pItem['quantity_to_deliver'];
 
-                // 🔹 Chercher le menu
                 $item = $order->items->firstWhere('uuid', $itemUuid);
 
                 if (!$item) {
@@ -7719,16 +7732,16 @@ class OrderMenuRestaurantController extends Controller
                 $totalOrdered = (int) $item->quantity ?? 1;
                 $remainingQty = $item->quantity;
 
-                Log::info($remainingQty);
-
                 if ($qtyToDeliver > $remainingQty) {
+                    DB::rollBack();
+
                     return response()->json([
                         'success' => false,
                         'message' => "Impossible de livrer {$qtyToDeliver} menus pour l'item, quantité restante : {$remainingQty}"
                     ], 422);
                 }
 
-                $this->updateItemStatusFromPreparation($item, $qtyToDeliver, $auth,$order);
+                $this->updateItemStatusFromPreparation($item, $qtyToDeliver, $auth,$order,$date_or_action);
 
                 $newDeliveredTotal = $item->quantity_delivered + $qtyToDeliver;
                 $newRemaining = max(0, $item->quantity - $qtyToDeliver);
@@ -7815,8 +7828,6 @@ class OrderMenuRestaurantController extends Controller
         }
     }
 
-
-
     /**
      * Display a listing of the resource.
      * @permission OrderMenuRestaurantController::validateDrinksForOrder
@@ -7827,7 +7838,7 @@ class OrderMenuRestaurantController extends Controller
     {
         $auth = auth()->user();
 
-        $request->validate([
+        $validated = \Illuminate\Support\Facades\Validator::make($request->json()->all(), [
             '*.item_uuid' => ['required', 'uuid'],
             '*.quantity_to_deliver' => ['required', 'integer', 'min:1'],
         ], [
@@ -7836,7 +7847,16 @@ class OrderMenuRestaurantController extends Controller
             '*.quantity_to_deliver.required' => "La quantité à livrer est obligatoire.",
             '*.quantity_to_deliver.integer' => "La quantité à livrer doit être un nombre entier.",
             '*.quantity_to_deliver.min' => "La quantité à livrer doit être au moins 1.",
+        ])->validate();
+        $request->validate([
+            'date' => 'nullable|date_format:d-m-Y',
         ]);
+        $now = now();
+        $sentDate = $request->query('date');
+
+        $date_or_action = $sentDate
+            ? \Carbon\Carbon::createFromFormat('d-m-Y', $sentDate)->setTime($now->hour, $now->minute, $now->second)
+            : $now;
 
         DB::beginTransaction();
 
@@ -7852,16 +7872,11 @@ class OrderMenuRestaurantController extends Controller
 
             $allDeliveryLogs = [];
 
-            foreach ($request->all() as $pItem) {
+            foreach ($validated as $pItem) {
 
                 $itemUuid = $pItem['item_uuid'];
                 $qtyToDeliver = (int) $pItem['quantity_to_deliver'];
 
-                /*
-                |--------------------------------------------------------------------------
-                | 📌 FIND DRINK
-                |--------------------------------------------------------------------------
-                */
                 $item = $order->drinks->firstWhere('uuid', $itemUuid);
 
                 if (!$item) {
@@ -7874,47 +7889,28 @@ class OrderMenuRestaurantController extends Controller
                     continue;
                 }
 
-                /*
-                |--------------------------------------------------------------------------
-                | 📌 REMAINING QTY FROM IN_PREPARATION
-                |--------------------------------------------------------------------------
-                */
                 $inPreparationQty = (int) $item->statuses
                     ->where('status', OrderMenuRestaurantItemStatus::IN_PREPARATION->value)
                     ->sum('quantity');
 
                 if ($qtyToDeliver > $inPreparationQty) {
-
+                    DB::rollBack();
                     return response()->json([
                         'success' => false,
                         'message' => "Impossible de livrer {$qtyToDeliver} boissons. Quantité disponible en préparation : {$inPreparationQty}"
                     ], 422);
                 }
 
-                /*
-                |--------------------------------------------------------------------------
-                | 📌 UPDATE STATUS FROM PREPARATION
-                |--------------------------------------------------------------------------
-                */
                 $this->updateDrinkStatusFromPreparation(
                     $item,
                     $qtyToDeliver,
                     $auth,
-                    $order
+                    $order,
+                    $date_or_action
                 );
 
-                /*
-                |--------------------------------------------------------------------------
-                | 📌 REFRESH ITEM
-                |--------------------------------------------------------------------------
-                */
                 $item->refresh();
 
-                /*
-                |--------------------------------------------------------------------------
-                | 📌 CALCULS
-                |--------------------------------------------------------------------------
-                */
                 $newDeliveredTotal = (int) $item->quantity_delivered + $qtyToDeliver;
 
                 $remaining = max(
@@ -7929,29 +7925,14 @@ class OrderMenuRestaurantController extends Controller
                     'updated_by' => $auth->id,
                 ]);
 
-                /*
-                |--------------------------------------------------------------------------
-                | 📌 REFRESH STATUS
-                |--------------------------------------------------------------------------
-                */
                 $this->refreshDrinkForPartialStatus($item, $auth);
 
                 $item->refresh();
 
-                /*
-                |--------------------------------------------------------------------------
-                | 📌 DRINK NAME SAFE
-                |--------------------------------------------------------------------------
-                */
                 $drinkName =
                     $item->drinkConfig?->drink_name
                     ?? 'Boisson supprimée';
 
-                /*
-                |--------------------------------------------------------------------------
-                | 📌 LOGS
-                |--------------------------------------------------------------------------
-                */
                 $allDeliveryLogs[] = [
                     'item_uuid' => $item->uuid,
                     'item_name' => $drinkName,
@@ -8029,8 +8010,9 @@ class OrderMenuRestaurantController extends Controller
         }
     }
 
-    private function updateItemStatusToFinalDelivery(OrderMenuRestaurantItem $item, int $qtyValidated, $auth,OrderMenuRestaurant $order)
+    private function updateItemStatusToFinalDelivery(OrderMenuRestaurantItem $item, int $qtyValidated, $auth,OrderMenuRestaurant $order,?\Carbon\Carbon $actionDate = null)
     {
+        $effectiveDate = $actionDate ?? now();
         $sourceStatus = $item->statuses()->where('status', OrderMenuRestaurantItemStatus::TOTAL_DELIVERED->value)->first();
 
         if (!$sourceStatus || $sourceStatus->quantity <= 0) return;
@@ -8060,7 +8042,7 @@ class OrderMenuRestaurantController extends Controller
             [
                 'order_menu_restaurant_uuid' => $order->uuid,
                 'quantity' => $deliveredStatus->quantity,
-                'delivered_at' => now(),
+                'delivered_at' => $effectiveDate,
                 'make_delivered_by' => $auth->id,
                 'created_by' => $auth->id,
                 'updated_by' => $auth->id,
@@ -8068,7 +8050,8 @@ class OrderMenuRestaurantController extends Controller
         );
     }
 
-    private function updateDrinkStatusToFinalDelivery(OrderRestaurantDrink $drink, int $qtyValidated, $auth, OrderMenuRestaurant $order) {
+    private function updateDrinkStatusToFinalDelivery(OrderRestaurantDrink $drink, int $qtyValidated, $auth, OrderMenuRestaurant $order,?\Carbon\Carbon $actionDate = null) {
+        $effectiveDate = $actionDate ?? now();
         $sourceStatus = $drink->statuses()
             ->where('status', OrderMenuRestaurantItemStatus::TOTAL_DELIVERED->value)
             ->first();
@@ -8092,7 +8075,6 @@ class OrderMenuRestaurantController extends Controller
             ]
         );
 
-        // 3. Mise à jour SAFE
         $deliveredStatus->increment('quantity', $qtyToProcess);
         $deliveredStatus->increment('quantity_accumulated', $qtyToProcess);
 
@@ -8100,13 +8082,11 @@ class OrderMenuRestaurantController extends Controller
             'updated_by' => $auth->id,
         ]);
 
-        // 4. Update drink principal
         $drink->update([
             'status' => OrderMenuRestaurantItemStatus::DELIVERED->value,
             'updated_by' => $auth->id,
         ]);
 
-        // 5. STATISTICS
         StatisticsOrderStatusDrink::updateOrCreate(
             [
                 'order_menu_restaurant_uuid' => $order->uuid,
@@ -8116,7 +8096,7 @@ class OrderMenuRestaurantController extends Controller
             [
                 'product_uuid' => $drink->product_uuid,
                 'quantity' => $deliveredStatus->quantity,
-                'delivered_at' => now(),
+                'delivered_at' => $effectiveDate,
                 'make_delivered_by' => $auth->id,
                 'created_by' => $auth->id,
                 'updated_by' => $auth->id,
@@ -8125,22 +8105,17 @@ class OrderMenuRestaurantController extends Controller
     }
 
 
-    private function rejectFromTotalDelivered(OrderMenuRestaurantItem $item, int $qtyToReject, $auth,OrderMenuRestaurant $order)
+    private function rejectFromTotalDelivered(OrderMenuRestaurantItem $item, int $qtyToReject, $auth,OrderMenuRestaurant $order,?\Carbon\Carbon $actionDate = null)
     {
-        // 1. Récupération du statut source (TOTAL_DELIVERED)
+        $effectiveDate = $actionDate ?? now();
         $sourceStatus = $item->statuses()
             ->where('status', OrderMenuRestaurantItemStatus::TOTAL_DELIVERED->value)
             ->first();
 
         if (!$sourceStatus || $sourceStatus->quantity <= 0) return;
-
-        // On ne peut pas rejeter plus que ce qui est disponible
         $qtyToProcess = min($qtyToReject, $sourceStatus->quantity);
 
-        // Décrémentation du statut source
         $sourceStatus->decrement('quantity', $qtyToProcess);
-
-        // 2. Mise à jour ou création du statut REJECTED_FOR_NEW_UPDATE
         $rejectedStatus = $item->statuses()->firstOrCreate(
             ['status' => OrderMenuRestaurantItemStatus::REJECTED_FOR_NEW_UPDATE->value],
             [
@@ -8158,7 +8133,7 @@ class OrderMenuRestaurantController extends Controller
         $item->update([
             'status'       => OrderMenuRestaurantItemStatus::REJECTED_FOR_NEW_UPDATE->value,
             'rejected_by'  => $auth->id,
-            'rejected_at'  => now(),
+            'rejected_at'  => $effectiveDate,
             'updated_by'   => $auth->id
         ]);
         StatisticsOrderStatusMenuRestaurant::updateOrCreate(
@@ -8169,7 +8144,7 @@ class OrderMenuRestaurantController extends Controller
             [
                 'order_menu_restaurant_uuid' => $order->uuid,
                 'quantity' => $rejectedStatus->quantity,
-                'cancel_for_new_update_at' => now(),
+                'cancel_for_new_update_at' => $effectiveDate,
                 'make_cancel_for_new_update_by' => $auth->id,
                 'created_by' => $auth->id,
                 'updated_by' => $auth->id,
@@ -8177,8 +8152,9 @@ class OrderMenuRestaurantController extends Controller
         );
     }
 
-    private function rejectDrinkFromTotalDelivered(OrderRestaurantDrink $drink, int $qtyToReject, $auth, OrderMenuRestaurant $order)
+    private function rejectDrinkFromTotalDelivered(OrderRestaurantDrink $drink, int $qtyToReject, $auth, OrderMenuRestaurant $order,?\Carbon\Carbon $actionDate = null)
     {
+        $effectiveDate = $actionDate ?? now();
         $source = $drink->statuses()
             ->where('status', OrderMenuRestaurantItemStatus::TOTAL_DELIVERED->value)
             ->first();
@@ -8208,10 +8184,29 @@ class OrderMenuRestaurantController extends Controller
 
         $rejected->update([
             'updated_by' => $auth->id,
+            'rejected_by'  => $auth->id,
+            'rejected_at'  => $effectiveDate,
         ]);
+
+        StatisticsOrderStatusDrink::updateOrCreate(
+            [
+                'order_restaurant_drink_uuid' => $drink->uuid,
+                'status' => OrderMenuRestaurantItemStatus::REJECTED_FOR_NEW_UPDATE->value,
+            ],
+            [
+                'order_menu_restaurant_uuid' => $order->uuid,
+                'product_uuid' => $drink->product_uuid,
+                'quantity' => $rejected->quantity,
+                'cancel_for_new_update_at' => $effectiveDate,
+                'make_cancel_for_new_update_by' => $auth->id,
+                'created_by' => $auth->id,
+                'updated_by' => $auth->id,
+            ]
+        );
     }
 
-    private function rejectFromDelivered(OrderMenuRestaurantItem $item, int $qtyToReject, $auth, OrderMenuRestaurant $order) {
+    private function rejectFromDelivered(OrderMenuRestaurantItem $item, int $qtyToReject, $auth, OrderMenuRestaurant $order,?\Carbon\Carbon $actionDate = null) {
+        $effectiveDate = $actionDate ?? now();
         $sourceStatus = $item->statuses()->where('status', OrderMenuRestaurantItemStatus::DELIVERED->value)->first();
         if (!$sourceStatus || $sourceStatus->quantity <= 0) return;
 
@@ -8241,7 +8236,7 @@ class OrderMenuRestaurantController extends Controller
         $item->update([
             'status' => OrderMenuRestaurantItemStatus::REJECTED_AFTER_VALIDATION->value,
             'rejected_by' => $auth->id,
-            'rejected_at' => now(),
+            'rejected_at' => $effectiveDate,
             'updated_by' => $auth->id
         ]);
         StatisticsOrderStatusMenuRestaurant::updateOrCreate(
@@ -8252,7 +8247,7 @@ class OrderMenuRestaurantController extends Controller
             [
                 'order_menu_restaurant_uuid' => $order->uuid,
                 'quantity' => $rejectedStatus->quantity,
-                'rejected_after_validation_at' => now(),
+                'rejected_after_validation_at' => $effectiveDate,
                 'rejected_after_validation_by' => $auth->id,
                 'created_by' => $auth->id,
                 'updated_by' => $auth->id,
@@ -8260,7 +8255,8 @@ class OrderMenuRestaurantController extends Controller
         );
     }
 
-    private function rejectDrinkFromDelivered(OrderRestaurantDrink $drink, int $qtyToReject, $auth, OrderMenuRestaurant $order) {
+    private function rejectDrinkFromDelivered(OrderRestaurantDrink $drink, int $qtyToReject, $auth, OrderMenuRestaurant $order,?\Carbon\Carbon $actionDate = null) {
+        $effectiveDate = $actionDate ?? now();
         $sourceStatus = $drink->statuses()->where('status', OrderMenuRestaurantItemStatus::DELIVERED->value)->first();
 
         if (!$sourceStatus || $sourceStatus->quantity <= 0) return;
@@ -8296,11 +8292,10 @@ class OrderMenuRestaurantController extends Controller
             'status' => OrderMenuRestaurantItemStatus::REJECTED_AFTER_VALIDATION->value,
             'is_rejected' => true,
             'rejected_by' => $auth->id,
-            'rejected_at' => now(),
+            'rejected_at' => $effectiveDate,
             'updated_by' => $auth->id
         ]);
 
-        // 🔹 5. STATISTICS
         StatisticsOrderStatusDrink::updateOrCreate(
             [
                 'order_menu_restaurant_uuid' => $order->uuid,
@@ -8310,14 +8305,13 @@ class OrderMenuRestaurantController extends Controller
             [
                 'product_uuid' => $drink->product_uuid,
                 'quantity' => $rejectedStatus->quantity,
-                'rejected_after_validation_at' => now(),
+                'rejected_after_validation_at' => $effectiveDate,
                 'rejected_after_validation_by' => $auth->id,
                 'created_by' => $auth->id,
                 'updated_by' => $auth->id,
             ]
         );
     }
-
 
     private function refreshItemStatus(OrderMenuRestaurantItem $item, $auth)
     {
@@ -8404,11 +8398,20 @@ class OrderMenuRestaurantController extends Controller
     {
         $auth = auth()->user();
 
-        $request->validate([
+        $validated = \Illuminate\Support\Facades\Validator::make($request->json()->all(), [
             'items' => 'required|array',
             'items.*.item_uuid' => 'required|uuid|exists:orders_menu_restaurant_items,uuid',
             'items.*.quantity_to_deliver' => 'required|integer|min:1',
+        ])->validate();
+        $request->validate([
+            'date' => 'nullable|date_format:d-m-Y',
         ]);
+        $sentDate = $request->query('date');
+
+        $now = now();
+        $date_or_action = $sentDate
+            ? \Carbon\Carbon::createFromFormat('d-m-Y', $sentDate)->setTime($now->hour, $now->minute, $now->second)
+            : $now;
 
         DB::beginTransaction();
         try {
@@ -8418,13 +8421,13 @@ class OrderMenuRestaurantController extends Controller
 
             $stockLogs = [];
 
-            foreach ($request->items as $pItem) {
+            foreach ($validated['items'] as $pItem) {
                 $item = $order->items->firstWhere('uuid', $pItem['item_uuid']);
                 if (!$item) continue;
 
                 $qtyToDeliver = (int) $pItem['quantity_to_deliver'];
 
-                $this->updateItemStatusToFinalDelivery($item, $qtyToDeliver, $auth,$order);
+                $this->updateItemStatusToFinalDelivery($item, $qtyToDeliver, $auth,$order,$date_or_action);
 
                 $this->refreshItemStatus($item, $auth);
             }
@@ -8495,11 +8498,20 @@ class OrderMenuRestaurantController extends Controller
     {
         $auth = auth()->user();
 
-        $request->validate([
+        $validated = \Illuminate\Support\Facades\Validator::make($request->json()->all(), [
             'items' => 'required|array|min:1',
             'items.*.item_uuid' => 'required|uuid|exists:order_restaurannts_drinks,uuid',
             'items.*.quantity_to_deliver' => 'required|integer|min:1',
+        ])->validate();
+        $request->validate([
+            'date' => 'nullable|date_format:d-m-Y',
         ]);
+        $sentDate = $request->query('date');
+
+        $now = now();
+        $date_or_action = $sentDate
+            ? \Carbon\Carbon::createFromFormat('d-m-Y', $sentDate)->setTime($now->hour, $now->minute, $now->second)
+            : $now;
 
         DB::beginTransaction();
 
@@ -8507,7 +8519,7 @@ class OrderMenuRestaurantController extends Controller
             $order = OrderMenuRestaurant::where('uuid', $orderUuid)->with(['drinks'])->firstOrFail();
 
             $stockLogs = [];
-            $items = collect($request->input('items'));
+            $items = collect($validated['items']);
 
             foreach ($items as $itemData) {
 
@@ -8519,7 +8531,7 @@ class OrderMenuRestaurantController extends Controller
 
                 if ($toDeduct <= 0) continue;
 
-                $this->updateDrinkStatusToFinalDelivery($drink, $toDeduct, $auth, $order);
+                $this->updateDrinkStatusToFinalDelivery($drink, $toDeduct, $auth, $order,$date_or_action);
 
                 $this->refreshDrinkStatus($drink, $auth);
             }
@@ -8597,12 +8609,21 @@ class OrderMenuRestaurantController extends Controller
     public function cancelMenuValidation(Request $request, string $orderUuid)
     {
         $auth = auth()->user();
-        $request->validate([
+        $validated = \Illuminate\Support\Facades\Validator::make($request->json()->all(), [
             'items' => 'required|array',
             'items.*.item_uuid' => 'required|exists:orders_menu_restaurant_items,uuid',
             'items.*.quantity_to_deliver' => 'required|integer|min:1',
             'items.*.reason' => 'required|string|max:255',
+        ])->validate();
+        $request->validate([
+            'date' => 'nullable|date_format:d-m-Y',
         ]);
+        $now = now();
+        $sentDate = $request->query('date');
+
+        $date_or_action = $sentDate
+            ? \Carbon\Carbon::createFromFormat('d-m-Y', $sentDate)->setTime($now->hour, $now->minute, $now->second)
+            : $now;
 
         DB::beginTransaction();
         try {
@@ -8620,7 +8641,7 @@ class OrderMenuRestaurantController extends Controller
                 $reason = $data['reason'];
                 $qtyToCancel = (int) $data['quantity_to_deliver'];
 
-                $this->rejectFromTotalDelivered($item, $qtyToCancel, $auth,$order);
+                $this->rejectFromTotalDelivered($item, $qtyToCancel, $auth,$order,$date_or_action);
 
                 $actuallyDelivered = (int) $item->quantity_delivered;
                 $restoreAmount = min($qtyToCancel, $actuallyDelivered);
@@ -8628,14 +8649,13 @@ class OrderMenuRestaurantController extends Controller
                 if ($restoreAmount > 0) {
                     $item->quantity_delivered -= $restoreAmount;
                     $item->quantity_final_used -= $restoreAmount;
-                    $item->quantity += $restoreAmount; // 1 + 1 = 2 ✅
-                    Log::info("Annulation du menu {$item->menu->name} ({$item->uuid}): qty annulée = {$restoreAmount}, quantity_delivered = {$item->quantity_delivered}, quantity_final_used = {$item->quantity_final_used}, quantity restante = {$item->quantity}");
+                    $item->quantity += $restoreAmount;
                 }
 
                 $item->status = OrderMenuRestaurantItemStatus::REJECTED_FOR_NEW_UPDATE->value;
                 $item->updated_by = $auth->id;
                 $item->is_reason_of_cancel_for_new_update = true;
-                $item->cancel_for_new_update_at = now();
+                $item->cancel_for_new_update_at = $date_or_action;
                 $item->reason_of_cancel_for_new_update = $reason;
                 $item->cancel_for_new_update_by = $auth->id;
                 $item->save();
@@ -8685,12 +8705,21 @@ class OrderMenuRestaurantController extends Controller
     public function cancelMenuValidationAfterValidation(Request $request, string $orderUuid)
     {
         $auth = auth()->user();
-        $request->validate([
+        $validated = \Illuminate\Support\Facades\Validator::make($request->json()->all(), [
             'items' => 'required|array',
             'items.*.item_uuid' => 'required|exists:orders_menu_restaurant_items,uuid',
             'items.*.quantity_to_deliver' => 'required|integer|min:1',
             'items.*.reason' => 'required|string|max:255',
+        ])->validate();
+        $request->validate([
+            'date' => 'nullable|date_format:d-m-Y',
         ]);
+        $now = now();
+        $sentDate = $request->query('date');
+
+        $date_or_action = $sentDate
+            ? \Carbon\Carbon::createFromFormat('d-m-Y', $sentDate)->setTime($now->hour, $now->minute, $now->second)
+            : $now;
 
         DB::beginTransaction();
         try {
@@ -8699,7 +8728,7 @@ class OrderMenuRestaurantController extends Controller
                 ->firstOrFail();
 
             $restorationLogs = [];
-            $selectedItems = collect($request->items)->keyBy('item_uuid');
+            $selectedItems = collect($validated['items'])->keyBy('item_uuid');
 
             foreach ($order->items as $item) {
                 if (!isset($selectedItems[$item->uuid])) continue;
@@ -8708,22 +8737,21 @@ class OrderMenuRestaurantController extends Controller
                 $reason = $data['reason'];
                 $qtyToCancel = (int) $data['quantity_to_deliver'];
 
-                $this->rejectFromDelivered($item, $qtyToCancel, $auth,$order);
+                $this->rejectFromDelivered($item, $qtyToCancel, $auth,$order,$date_or_action);
 
                 $actuallyDelivered = (int) $item->quantity_final_used;
                 $restoreAmount = min($qtyToCancel, $actuallyDelivered);
 
                 if ($restoreAmount > 0) {
                     $item->quantity_delivered = 0;
-                    $item->quantity_final_used -= $restoreAmount; // idem
+                    $item->quantity_final_used -= $restoreAmount;
                     $item->quantity = $item->quantity + $restoreAmount;
-                    Log::info("Annulation du menu {$item->menu->name} ({$item->uuid}): qty annulée = {$restoreAmount}, quantity_delivered = {$item->quantity_delivered}, quantity_final_used = {$item->quantity_final_used}, quantity restante = {$item->quantity}");
                 }
 
                 $item->status = OrderMenuRestaurantItemStatus::REJECTED_AFTER_VALIDATION->value;
                 $item->updated_by = $auth->id;
                 $item->rejected_after_validation_by = $auth->id;
-                $item->rejected_after_validation_at = now();
+                $item->rejected_after_validation_at = $date_or_action;
                 $item->reason_of_rejected_after_validation = $reason;
                 $item->is_reason_of_rejected_after_validation = true;
                 $item->save();
@@ -8774,12 +8802,21 @@ class OrderMenuRestaurantController extends Controller
     {
         $auth = auth()->user();
 
-        $request->validate([
+        $validated = \Illuminate\Support\Facades\Validator::make($request->json()->all(), [
             'items' => 'required|array',
             'items.*.item_uuid' => 'required|exists:order_restaurannts_drinks,uuid',
             'items.*.quantity_to_deliver' => 'required|integer|min:1',
             'items.*.reason' => 'required|string|max:255',
+        ])->validate();
+        $request->validate([
+            'date' => 'nullable|date_format:d-m-Y',
         ]);
+        $sentDate = $request->query('date');
+
+        $now = now();
+        $date_or_action = $sentDate
+            ? \Carbon\Carbon::createFromFormat('d-m-Y', $sentDate)->setTime($now->hour, $now->minute, $now->second)
+            : $now;
 
         DB::beginTransaction();
 
@@ -8789,7 +8826,7 @@ class OrderMenuRestaurantController extends Controller
                 ->firstOrFail();
 
             $restorationLogs = [];
-            $selectedItems = collect($request->items)->keyBy('item_uuid');
+            $selectedItems = collect($validated['items'])->keyBy('item_uuid');
 
             foreach ($order->drinks as $drink) {
 
@@ -8799,7 +8836,7 @@ class OrderMenuRestaurantController extends Controller
                 $reason = $data['reason'];
                 $qtyToCancel = (int) $data['quantity_to_deliver'];
 
-                $this->rejectDrinkFromDelivered($drink, $qtyToCancel, $auth, $order);
+                $this->rejectDrinkFromDelivered($drink, $qtyToCancel, $auth, $order,$date_or_action);
 
                 $actuallyDelivered = (int) $drink->quantity_final_used;
                 $restoreAmount = min($qtyToCancel, $actuallyDelivered);
@@ -8813,7 +8850,7 @@ class OrderMenuRestaurantController extends Controller
                 $drink->status = OrderMenuRestaurantItemStatus::REJECTED_AFTER_VALIDATION->value;
                 $drink->updated_by = $auth->id;
                 $drink->rejected_after_validation_by = $auth->id;
-                $drink->rejected_after_validation_at = now();
+                $drink->rejected_after_validation_at = $date_or_action;
                 $drink->reason_of_rejected_after_validation = $reason;
                 $drink->is_reason_of_rejected_after_validation = true;
                 $drink->save();
@@ -8862,7 +8899,6 @@ class OrderMenuRestaurantController extends Controller
     }
 
 
-
     /**
      * Display a listing of the resource.
      * @permission OrderMenuRestaurantController::cancelDrinkValidation
@@ -8873,12 +8909,21 @@ class OrderMenuRestaurantController extends Controller
     {
         $auth = auth()->user();
 
-        $request->validate([
+        $validated = \Illuminate\Support\Facades\Validator::make($request->json()->all(), [
             'items' => 'required|array',
             'items.*.item_uuid' => 'required|exists:order_restaurannts_drinks,uuid',
             'items.*.quantity_to_deliver' => 'required|integer|min:1',
             'items.*.reason' => 'required|string|max:255',
+        ])->validate();
+        $request->validate([
+            'date' => 'nullable|date_format:d-m-Y',
         ]);
+        $now = now();
+        $sentDate = $request->query('date');
+
+        $date_or_action = $sentDate
+            ? \Carbon\Carbon::createFromFormat('d-m-Y', $sentDate)->setTime($now->hour, $now->minute, $now->second)
+            : $now;
 
         DB::beginTransaction();
 
@@ -8888,7 +8933,7 @@ class OrderMenuRestaurantController extends Controller
                 ->firstOrFail();
 
             $logs = [];
-            $selected = collect($request->items)->keyBy('item_uuid');
+            $selected = collect($validated['items'])->keyBy('item_uuid');
 
             foreach ($order->drinks as $drink) {
 
@@ -8898,9 +8943,8 @@ class OrderMenuRestaurantController extends Controller
                 $reason = $data['reason'];
                 $qtyToCancel = (int) $data['quantity_to_deliver'];
 
-                $this->rejectDrinkFromTotalDelivered($drink, $qtyToCancel, $auth, $order);
+                $this->rejectDrinkFromTotalDelivered($drink, $qtyToCancel, $auth, $order,$date_or_action);
 
-                // 🔥 2. restaurer quantités drink
                 $actuallyDelivered = (int) $drink->quantity_final_used;
                 $restoreAmount = min($qtyToCancel, $actuallyDelivered);
 
@@ -8913,7 +8957,7 @@ class OrderMenuRestaurantController extends Controller
                 $drink->status = OrderMenuRestaurantItemStatus::REJECTED_FOR_NEW_UPDATE->value;
                 $drink->updated_by = $auth->id;
                 $drink->is_reason_of_cancel_for_new_update = true;
-                $drink->cancel_for_new_update_at = now();
+                $drink->cancel_for_new_update_at = $date_or_action;
                 $drink->reason_of_cancel_for_new_update = $reason;
                 $drink->cancel_for_new_update_by = $auth->id;
                 $drink->save();
@@ -9076,16 +9120,27 @@ class OrderMenuRestaurantController extends Controller
             OrderMenuRestaurantItemStatus::IN_PREPARATION->value,
         ];
 
-        $validated = $request->validate([
+        $validated = \Illuminate\Support\Facades\Validator::make($request->json()->all(), [
             'items' => 'required|array|min:1',
             'items.*.uuid' => 'required|uuid|exists:orders_menu_restaurant_items,uuid',
             'items.*.quantity_to_deliver' => 'required|integer|min:1',
             'items.*.reason' => 'nullable|string|max:255',
+        ])->validate();
+
+        $request->validate([
+            'date' => 'nullable|date_format:d-m-Y',
         ]);
+
+        $now = now();
+        $sentDate = $request->query('date');
+
+        $date_or_action = $sentDate
+            ? \Carbon\Carbon::createFromFormat('d-m-Y', $sentDate)->setTime($now->hour, $now->minute, $now->second)
+            : $now;
 
         $order = OrderMenuRestaurant::where('uuid', $uuid)->with('items')->firstOrFail();
 
-        return DB::transaction(function () use ($validated, $auth, $order, $priorityStatuses) {
+        return DB::transaction(function () use ($validated, $auth, $order, $priorityStatuses,$date_or_action) {
 
             foreach ($validated['items'] as $data) {
 
@@ -9164,6 +9219,20 @@ class OrderMenuRestaurantController extends Controller
                     $item->quantity_in_defective = ((int) ($item->quantity_in_defective ?? 0)) + $take;
                     $remaining -= $take;
                 }
+                StatisticsOrderStatusMenuRestaurant::updateOrCreate(
+                    [
+                        'order_menu_restaurant_item_uuid' => $item->uuid,
+                        'status' => OrderMenuRestaurantItemStatus::DEFECTIVE->value,
+                    ],
+                    [
+                        'order_menu_restaurant_uuid' => $order->uuid,
+                        'quantity' => $defectiveStatusRow?->quantity ?? $qtyToDefect,
+                        'make_defectve_at' => $date_or_action,
+                        'make_defective_by' => $auth->id,
+                        'created_by' => $auth->id,
+                        'updated_by' => $auth->id,
+                    ]
+                );
 
                 $compositions = MenuOrderItem::where('menus_restaurant_uuid', $item->menus_restaurant_uuid)->get();
                 foreach ($compositions as $comp) {
@@ -9232,7 +9301,7 @@ class OrderMenuRestaurantController extends Controller
                     'is_defective' => true,
                     'reason_of_defective' => $data['reason'] ?? null,
                     'defective_by' => $auth->id,
-                    'defective_at' => now(),
+                    'defective_at' => $date_or_action,
                 ]);
             }
 
@@ -9276,11 +9345,14 @@ class OrderMenuRestaurantController extends Controller
     {
         $auth = auth()->user();
 
-        $validated = $request->validate([
+        $validated = \Illuminate\Support\Facades\Validator::make($request->json()->all(), [
             'items' => 'required|array|min:1',
             'items.*.uuid' => 'required|uuid|exists:orders_menu_restaurant_items,uuid',
             'items.*.quantity_to_deliver' => 'required|integer|min:1',
             'items.*.reason' => 'nullable|string|max:255',
+        ])->validate();
+        $request->validate([
+            'date' => 'nullable|date_format:d-m-Y',
         ]);
 
         $order = OrderMenuRestaurant::where('uuid', $uuid)->first();
@@ -9292,7 +9364,14 @@ class OrderMenuRestaurantController extends Controller
             ]);
         }
 
-        return DB::transaction(function () use ($validated, $auth, $order) {
+        $sentDate = $request->query('date');
+
+        $now = now();
+        $date_or_action = $sentDate
+            ? \Carbon\Carbon::createFromFormat('d-m-Y', $sentDate)->setTime($now->hour, $now->minute, $now->second)
+            : $now;
+
+        return DB::transaction(function () use ($validated, $auth, $order,$date_or_action) {
 
             foreach ($validated['items'] as $data) {
 
@@ -9438,7 +9517,7 @@ class OrderMenuRestaurantController extends Controller
                     'is_restored' => true,
                     'reason_of_restoration' => $data['reason'] ?? null,
                     'restorated_by' => $auth->id,
-                    'restorated_at' => now(),
+                    'restorated_at' => $date_or_action,
                 ]);
             }
             \App\Models\OrderNotification::createOrUpdateNotification(
@@ -9481,16 +9560,25 @@ class OrderMenuRestaurantController extends Controller
     {
         $auth = auth()->user();
 
-        $validated = $request->validate([
+        $validated = \Illuminate\Support\Facades\Validator::make($request->json()->all(), [
             'items' => 'required|array|min:1',
             'items.*.uuid' => 'required|uuid|exists:order_restaurannts_drinks,uuid',
             'items.*.quantity_to_deliver' => 'required|integer|min:1',
             'items.*.reason' => 'nullable|string|max:255',
+        ])->validate();
+        $request->validate([
+            'date' => 'nullable|date_format:d-m-Y',
         ]);
+        $sentDate = $request->query('date');
+
+        $now = now();
+        $date_or_action = $sentDate
+            ? \Carbon\Carbon::createFromFormat('d-m-Y', $sentDate)->setTime($now->hour, $now->minute, $now->second)
+            : $now;
 
         $order = OrderMenuRestaurant::where('uuid', $uuid)->firstOrFail();
 
-        return DB::transaction(function () use ($validated, $auth, $order) {
+        return DB::transaction(function () use ($validated, $auth, $order,$date_or_action) {
 
             foreach ($validated['items'] as $data) {
                 $drink = OrderRestaurantDrink::where('uuid', $data['uuid'])
@@ -9560,7 +9648,7 @@ class OrderMenuRestaurantController extends Controller
                     'is_restored' => true,
                     'reason_of_restoration' => $data['reason'] ?? null,
                     'restorated_by' => $auth->id,
-                    'restorated_at' => now(),
+                    'restorated_at' => $date_or_action,
                 ]);
             }
 
@@ -9695,16 +9783,27 @@ class OrderMenuRestaurantController extends Controller
             OrderMenuRestaurantItemStatus::IN_PREPARATION->value,
         ];
 
-        $validated = $request->validate([
+        $validated = \Illuminate\Support\Facades\Validator::make($request->json()->all(), [
             'items' => 'required|array|min:1',
             'items.*.uuid' => 'required|uuid|exists:order_restaurannts_drinks,uuid',
             'items.*.quantity_to_deliver' => 'required|integer|min:1',
             'items.*.reason' => 'nullable|string|max:255',
+        ])->validate();
+        $request->validate([
+            'date' => 'nullable|date_format:d-m-Y',
         ]);
+
+        $sentDate = $request->query('date');
+
+        $now = now();
+        $date_or_action = $sentDate
+            ? \Carbon\Carbon::createFromFormat('d-m-Y', $sentDate)->setTime($now->hour, $now->minute, $now->second)
+            : $now;
 
         $order = OrderMenuRestaurant::where('uuid', $uuid)->firstOrFail();
 
-        return DB::transaction(function () use ($validated, $auth, $order, $priorityStatuses) {
+
+        return DB::transaction(function () use ($validated, $auth, $order, $priorityStatuses,$date_or_action) {
 
             foreach ($validated['items'] as $data) {
                 $drink = $order->drinks()
@@ -9799,6 +9898,22 @@ class OrderMenuRestaurantController extends Controller
                     $remainingDrinksToProcess -= $takeDrinks;
                 }
 
+                StatisticsOrderStatusDrink::updateOrCreate(
+                    [
+                        'order_restaurant_drink_uuid' => $drink->uuid,
+                        'status' => OrderMenuRestaurantItemStatus::DEFECTIVE->value,
+                    ],
+                    [
+                        'order_menu_restaurant_uuid' => $order->uuid,
+                        'drink_restaurant_uuid' => $drink->drink_restaurant_uuid,
+                        'quantity' => $defectiveDrinkRow?->quantity ?? $qtyDrinksToDefect,
+                        'make_defectve_at' => $date_or_action,
+                        'make_defective_by' => $auth->id,
+                        'created_by' => $auth->id,
+                        'updated_by' => $auth->id,
+                    ]
+                );
+
                 $drink->update([
                     'status' => OrderMenuRestaurantItemStatus::DEFECTIVE->value,
                     'quantity_in_defective' => (int) ($drink->quantity_in_defective ?? 0),
@@ -9806,7 +9921,7 @@ class OrderMenuRestaurantController extends Controller
                     'is_defective' => true,
                     'reason_of_defective' => $data['reason'] ?? null,
                     'defective_by' => $auth->id,
-                    'defective_at' => now(),
+                    'defective_at' => $date_or_action,
                 ]);
             }
 
@@ -11318,6 +11433,7 @@ class OrderMenuRestaurantController extends Controller
             'make_cancel_for_new_update_by:id,nom_utilisateur',
             'make_new_rejected_by:id,nom_utilisateur',
             'rejected_after_validation_by:id,nom_utilisateur',
+            'make_defective_by:id,nom_utilisateur'
         ])
             ->where('order_menu_restaurant_uuid', $orderUuid)
             ->where('order_menu_restaurant_item_uuid', $itemUuid)
@@ -11363,6 +11479,7 @@ class OrderMenuRestaurantController extends Controller
             'make_cancel_for_new_update_by:id,nom_utilisateur',
             'make_new_rejected_by:id,nom_utilisateur',
             'rejected_after_validation_by:id,nom_utilisateur',
+            'make_defective_by:id,nom_utilisateur'
         ])
             ->where('order_menu_restaurant_uuid', $orderUuid)
             ->where('order_restaurant_drink_uuid', $itemUuid)

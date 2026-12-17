@@ -252,13 +252,11 @@ class MainCouranteController extends Controller
                 'report_amount_p2' => $report_amount_p2,
                 'report_amount' => $report_amount_p2,
 
-                // Variables globales prêtes
                 'total_amount_p1' => $totalAmtP1,
                 'total_quantity_p1' => $totalQtyP1,
                 'total_amount_p2' => $totalAmtP2,
                 'total_quantity_p2' => $totalQtyP2,
 
-                // Somme des catégories P2 + Indicateur booléen
                 'p2_sum_categories_amount' => $sumCategoriesP2,
                 'p2_has_categories_amount' => $hasValidCategoriesP2,
             ], 200);

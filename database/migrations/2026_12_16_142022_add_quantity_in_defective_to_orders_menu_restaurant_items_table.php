@@ -8,15 +8,19 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::table('orders_menu_restaurant_items', function (Blueprint $table) {
-            $table->integer('quantity_in_defective')->default(0);
-        });
+        if (!Schema::hasColumn('orders_menu_restaurant_items', 'quantity_in_defective')) {
+            Schema::table('orders_menu_restaurant_items', function (Blueprint $table) {
+                $table->integer('quantity_in_defective')->default(0);
+            });
+        }
     }
 
     public function down(): void
     {
-        Schema::table('orders_menu_restaurant_items', function (Blueprint $table) {
-            $table->dropColumn('quantity_in_defective');
-        });
+        if (Schema::hasColumn('orders_menu_restaurant_items', 'quantity_in_defective')) {
+            Schema::table('orders_menu_restaurant_items', function (Blueprint $table) {
+                $table->dropColumn('quantity_in_defective');
+            });
+        }
     }
 };

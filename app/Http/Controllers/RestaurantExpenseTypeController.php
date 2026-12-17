@@ -428,6 +428,15 @@ class RestaurantExpenseTypeController extends Controller
         }
     }
 
+    /**
+     * Create a stock adjustment for stock decrease (suppression).
+     * @permission RestaurantExpenseTypeController::RestaurantExpenseType
+     * @code BAR, RESTAURANT
+     * @permission_desc Afficher la liste des catégories d'encaissements non l'activité du restaurant
+     */
+    public function OthersRestaurantExpenseType() {}
+
+
     private function buildHierarchy($items, $parentId = null)
     {
         return $items
@@ -452,20 +461,38 @@ class RestaurantExpenseTypeController extends Controller
      */
     public function get_all_sub_families(Request $request)
     {
+        $user = $request->user() ?? auth()->user();
+
+        $canViewOtherCashIns = $user?->can('RestaurantExpenseTypeController::RestaurantExpenseType') ?? false;
+        $otherSlug = 'AUTRES';
+
         $perPage = $request->input('limit', 25);
         $page = $request->input('page', 1);
 
+        $applyTypeSlugFilter = static function ($q) use ($canViewOtherCashIns, $otherSlug): void {
+            if (! $canViewOtherCashIns) {
+                $q->where(function ($sub) use ($otherSlug): void {
+                    $sub->whereNull('slug')
+                        ->orWhere('slug', '!=', $otherSlug);
+                });
+            }
+        };
+
         $query = RestaurantExpenseFamily::with([
-            'type',
+            'type' => $applyTypeSlugFilter,
             'creator:id,nom_utilisateur',
             'updater:id,nom_utilisateur',
-            'childrenRecursive'
+            'childrenRecursive',
         ])
             ->whereNull('parent_uuid')
             ->where('is_used', true);
 
-        if ($search = trim($request->input('search'))) {
-            $query->where(function ($q) use ($search) {
+        if (! $canViewOtherCashIns) {
+            $query->whereHas('type', $applyTypeSlugFilter);
+        }
+
+        if ($search = trim((string) $request->input('search'))) {
+            $query->where(function ($q) use ($search): void {
                 $q->where('uuid', 'like', "%{$search}%")
                     ->orWhere('name', 'like', "%{$search}%")
                     ->orWhere('code', 'like', "%{$search}%")
@@ -474,7 +501,6 @@ class RestaurantExpenseTypeController extends Controller
         }
 
         $paginated = $query->latest()->paginate($perPage, ['*'], 'page', $page);
-
 
         $groupedData = collect($paginated->items())
             ->groupBy('restaurant_expense_uuid')
@@ -491,9 +517,10 @@ class RestaurantExpenseTypeController extends Controller
 
         $emptyTypesQuery = \App\Models\RestaurantExpenseType::query();
 
+        $applyTypeSlugFilter($emptyTypesQuery);
 
-        if ($search = trim($request->input('search'))) {
-            $emptyTypesQuery->where(function ($q) use ($search) {
+        if ($search = trim((string) $request->input('search'))) {
+            $emptyTypesQuery->where(function ($q) use ($search): void {
                 $q->where('name', 'like', "%{$search}%")
                     ->orWhere('code', 'like', "%{$search}%");
             });
@@ -508,8 +535,8 @@ class RestaurantExpenseTypeController extends Controller
                 'families' => collect([]),
             ]);
         }
-        $finalData = $groupedData->values();
 
+        $finalData = $groupedData->values();
 
         return response()->json([
             'data' => $finalData,

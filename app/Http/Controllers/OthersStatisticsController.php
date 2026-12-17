@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Enums\MenuOrderStatus;
+use App\Enums\OrderMenuRestaurantItemStatus;
 use App\Enums\TypeClientsForPaiment;
 use App\Enums\TypeMenu;
 use App\Models\ConfigurationsComplement;
@@ -692,7 +693,7 @@ class OthersStatisticsController extends Controller
     {
         $request->validate([
             'start_date' => ['required', 'date_format:d-m-Y'],
-            'end_date'   => ['required', 'date_format:d-m-Y'],
+            'end_date'   => ['required', 'date_format:d-m-Y', 'after_or_equal:start_date'],
         ]);
 
         $startDate = Carbon::createFromFormat('d-m-Y', $request->start_date)->startOfDay();
@@ -702,279 +703,155 @@ class OthersStatisticsController extends Controller
         $menuUuidFilter  = $request->input('menu_uuid');
         $drinkUuidFilter = $request->input('drink_uuid');
 
-        /**
-         * Helper : calcule les statistiques agrégées par (uuid_article + created_by)
-         */
-        $aggregateDefectiveEntries = function (
-            $entries,
-            callable $uuidResolver,
-            callable $nameResolver,
-            callable $codeResolver,
-            callable $unitPriceResolver,
-            $orderStatsMap,
-            ?string $extraTypeMenu = null
-        ) {
+        $ratio = function (int $defective, int $served): string {
+            $total = $served + $defective;
+
+            return ($total > 0 ? round($defective / $total * 100, 2) : 0) . '%';
+        };
+
+        // 1. Toutes les commandes de la période
+        $columns = [
+            DB::raw('COALESCE(SUM(quantity_exactly), 0) as total_ordered_quantity'),
+            DB::raw('COALESCE(SUM(quantity_delivered), 0) as total_served_quantity'),
+        ];
+
+        $menuStats = OrderMenuRestaurantItem::with('menu')
+            ->whereBetween('created_at', [$startDate, $endDate])
+            ->when($menuUuidFilter, fn($q) => $q->where('menus_restaurant_uuid', $menuUuidFilter))
+            ->select('menus_restaurant_uuid', ...$columns)
+            ->groupBy('menus_restaurant_uuid')
+            ->get()
+            ->keyBy('menus_restaurant_uuid');
+
+        $drinkStats = OrderRestaurantDrink::query()
+            ->whereBetween('created_at', [$startDate, $endDate])
+            ->when($drinkUuidFilter, fn($q) => $q->where('drink_restaurant_uuid', $drinkUuidFilter))
+            ->select('drink_restaurant_uuid', ...$columns)
+            ->groupBy('drink_restaurant_uuid')
+            ->get()
+            ->keyBy('drink_restaurant_uuid');
+
+        // 2. Tous les défectueux de la période
+        $defectiveItems = OrderMenuRestaurantDefectiveItem::with(['item.menu', 'creator'])
+            ->whereBetween('created_at', [$startDate, $endDate])
+            ->where('is_deleted', true)
+            ->when($userId, fn($q) => $q->where('created_by', $userId))
+            ->when($menuUuidFilter, fn($q) => $q->whereHas(
+                'item',
+                fn($i) => $i->where('menus_restaurant_uuid', $menuUuidFilter)
+            ))
+            ->get()
+            ->filter(fn($d) => $d->item?->menu !== null);
+
+        $defectiveDrinks = OrderMenuRestaurantDefectiveDrink::with(['drink.drinkConfig', 'creator'])
+            ->whereBetween('created_at', [$startDate, $endDate])
+            ->where('is_deleted', true)
+            ->when($userId, fn($q) => $q->where('created_by', $userId))
+            ->when($drinkUuidFilter, fn($q) => $q->whereHas(
+                'drink',
+                fn($d) => $d->where('drink_restaurant_uuid', $drinkUuidFilter)
+            ))
+            ->get()
+            ->filter(fn($d) => $d->drink?->drinkConfig !== null);
+
+        // 3. Lignes par article + utilisateur
+        $aggregate = function ($entries, callable $uuidOf, callable $infoOf, callable $priceOf, $stats) use ($ratio) {
             return $entries
-                ->groupBy(fn($entry) => $uuidResolver($entry) . '_' . ($entry->created_by ?? 'none'))
-                ->map(function ($group) use (
-                    $uuidResolver,
-                    $nameResolver,
-                    $codeResolver,
-                    $unitPriceResolver,
-                    $orderStatsMap,
-                    $extraTypeMenu
-                ) {
-                    $first = $group->first();
-                    $uuid  = $uuidResolver($first);
-                    $user  = $first->creator;
+                ->groupBy(fn($e) => $uuidOf($e) . '_' . ($e->created_by ?? 'none'))
+                ->map(function ($group) use ($uuidOf, $infoOf, $priceOf, $stats, $ratio) {
+                    $first     = $group->first();
+                    $uuid      = $uuidOf($first);
+                    $stat      = $stats[$uuid] ?? null;
+                    $defective = (int) $group->sum('quantity');
+                    $served    = (int) ($stat?->total_served_quantity ?? 0);
 
-                    $totalDefectiveQuantity = (int) $group->sum('quantity');
-                    $totalRevenueLoss       = (float) $group->sum(
-                        fn($entry) => (float) $entry->quantity * (float) $unitPriceResolver($entry)
-                    );
-
-                    $stats              = $orderStatsMap[$uuid] ?? null;
-                    $totalTimesOrdered  = $stats ? (int) $stats->total_orders_count : 0;
-                    $totalOrderedQty    = $stats ? (int) $stats->total_ordered_quantity : 0;
-
-                    // Ratio par rapport au volume total (commandé + perdu)
-                    $denominator = $totalOrderedQty + $totalDefectiveQuantity;
-                    $defectiveRatio = $denominator > 0
-                        ? round(($totalDefectiveQuantity / $denominator) * 100, 2)
-                        : 0;
-
-                    $row = [
+                    return array_merge($infoOf($first), [
                         'uuid'                       => $uuid,
-                        'name'                       => $nameResolver($first),
-                        'code'                       => $codeResolver($first),
-                        'user_id'                    => $user?->id ?? $first->created_by,
-                        'user_name'                  => $user?->nom_utilisateur ?? 'Inconnu',
-                        'total_times_ordered'        => $totalTimesOrdered,
-                        'total_ordered_quantity'     => $totalOrderedQty,
-                        'total_defective_quantity'   => $totalDefectiveQuantity,
-                        'defective_ratio_percentage' => $defectiveRatio . '%',
-                        'total_revenue_loss'         => $totalRevenueLoss,
-                    ];
-
-                    if ($extraTypeMenu !== null) {
-                        $row['type_menu'] = $extraTypeMenu;
-                    }
-
-                    return $row;
+                        'user_id'                    => $first->creator?->id ?? $first->created_by,
+                        'user_name'                  => $first->creator?->nom_utilisateur ?? 'Inconnu',
+                        'total_times_ordered'        => $served + $defective, // modifié
+                        'total_ordered_quantity'     => (int) ($stat?->total_ordered_quantity ?? 0),
+                        'total_served_quantity'      => $served,
+                        'total_defective_quantity'   => $defective,
+                        'defective_ratio_percentage' => $ratio($defective, $served),
+                        'total_revenue_loss'         => (float) $group->sum(
+                            fn($e) => (float) $e->quantity * (float) $priceOf($e)
+                        ),
+                    ]);
                 })
                 ->sortByDesc('total_defective_quantity')
                 ->values();
         };
 
-        /**
-         * Helper : calcule le cumulatif d'une catégorie sans double-compter les commandes
-         * lorsqu'un même article apparaît pour plusieurs utilisateurs.
-         */
-        $buildCategoryCumul = function ($items) {
-            $totalDefectiveQty = (int) $items->sum('total_defective_quantity');
-            $totalRevenueLoss  = (float) $items->sum('total_revenue_loss');
+        $processedMenus = $aggregate(
+            $defectiveItems,
+            fn($d) => $d->item->menus_restaurant_uuid,
+            fn($d) => [
+                'name'      => $d->item->menu->name,
+                'code'      => $d->item->menu->code,
+                'type_menu' => $d->item->menu->type_menu,
+            ],
+            fn($d) => $d->item->unit_price ?? 0,
+            $menuStats
+        );
 
-            $uniqueByUuid = $items->unique('uuid');
-            $totalTimesOrdered = (int) $uniqueByUuid->sum('total_times_ordered');
-            $totalOrderedQty   = (int) $uniqueByUuid->sum('total_ordered_quantity');
+        $topOthersDrinks = $aggregate(
+            $defectiveDrinks,
+            fn($d) => $d->drink->drink_restaurant_uuid,
+            fn($d) => ['name' => $d->drink->drinkConfig->display_name, 'code' => null],
+            fn($d) => $d->drink->unit_price ?? 0,
+            $drinkStats
+        );
 
-            $denominator = $totalOrderedQty + $totalDefectiveQty;
-            $ratio = $denominator > 0
-                ? round(($totalDefectiveQty / $denominator) * 100, 2)
-                : 0;
+        $byType = fn($type) => $processedMenus->where('type_menu', $type)->values();
+
+        $topMenus       = $byType(\App\Enums\TypeMenu::MENU->value);
+        $topComplements = $byType(\App\Enums\TypeMenu::COMPLEMENT->value);
+        $topDrinks      = $byType(\App\Enums\TypeMenu::HOT_DRINK->value);
+
+        // 4. Cumuls sur toute la période
+        $buildCumul = function ($defects, $stats) use ($ratio) {
+            $defective = (int) $defects->sum('total_defective_quantity');
+            $served    = (int) $stats->sum('total_served_quantity');
 
             return [
-                'total_entries'              => $items->count(),
-                'unique_items_count'         => $uniqueByUuid->count(),
-                'total_times_ordered'        => $totalTimesOrdered,
-                'total_ordered_quantity'     => $totalOrderedQty,
-                'total_defective_quantity'   => $totalDefectiveQty,
-                'defective_ratio_percentage' => $ratio . '%',
-                'total_revenue_loss'         => $totalRevenueLoss,
+                'total_entries'              => $defects->count(),
+                'unique_items_count'         => $stats->count(),
+                'total_times_ordered'        => $served + $defective, // modifié
+                'total_ordered_quantity'     => (int) $stats->sum('total_ordered_quantity'),
+                'total_served_quantity'      => $served,
+                'total_defective_quantity'   => $defective,
+                'defective_ratio_percentage' => $ratio($defective, $served),
+                'total_revenue_loss'         => (float) $defects->sum('total_revenue_loss'),
             ];
         };
 
-        // 1. Articles défectueux (Menus, Compléments, Boissons chaudes via type_menu)
-        $defectiveItems = OrderMenuRestaurantDefectiveItem::with([
-            'item',
-            'item.menu',
-            'creator',
-        ])
-            ->whereBetween('created_at', [$startDate, $endDate])
-            ->where('is_deleted', true)
-            ->when($userId, fn($query) => $query->where('created_by', $userId))
-            ->when($menuUuidFilter, function ($query) use ($menuUuidFilter) {
-                $query->whereHas('item', fn($q) => $q->where('menus_restaurant_uuid', $menuUuidFilter));
-            })
-            ->get()
-            ->filter(fn($defective) => $defective->item?->menu !== null);
+        $statsByType = fn($type) => $menuStats->filter(fn($s) => $s->menu?->type_menu === $type);
 
-        $processedMenus = collect();
-
-        if ($defectiveItems->isNotEmpty()) {
-            $menuUuids = $defectiveItems
-                ->map(fn($d) => $d->item->menus_restaurant_uuid)
-                ->filter()
-                ->unique()
-                ->values();
-
-            $orderStatsPerMenu = OrderMenuRestaurantItem::whereIn('menus_restaurant_uuid', $menuUuids)
-                ->whereBetween('created_at', [$startDate, $endDate])
-                ->select(
-                    'menus_restaurant_uuid',
-                    DB::raw('COUNT(*) as total_orders_count'),
-                    DB::raw('SUM(quantity_exactly) as total_ordered_quantity')
-                )
-                ->groupBy('menus_restaurant_uuid')
-                ->get()
-                ->keyBy('menus_restaurant_uuid');
-
-            $processedMenus = $aggregateDefectiveEntries(
-                $defectiveItems,
-                fn($d) => $d->item->menus_restaurant_uuid,
-                fn($d) => $d->item->menu->name,
-                fn($d) => $d->item->menu->code,
-                fn($d) => $d->item->unit_price ?? 0,
-                $orderStatsPerMenu,
-                $defectiveItems->first()?->item?->menu?->type_menu
-            );
-
-            // On conserve le vrai type_menu de chaque entrée
-            $processedMenus = $defectiveItems
-                ->groupBy(fn($d) => $d->item->menus_restaurant_uuid . '_' . ($d->created_by ?? 'none'))
-                ->map(function ($group) use ($orderStatsPerMenu) {
-                    $first = $group->first();
-                    $menuUuid = $first->item->menus_restaurant_uuid;
-                    $menu = $first->item->menu;
-                    $user = $first->creator;
-
-                    $totalDefectiveQuantity = (int) $group->sum('quantity');
-                    $totalRevenueLoss       = (float) $group->sum(
-                        fn($def) => (float) $def->quantity * (float) ($def->item->unit_price ?? 0)
-                    );
-
-                    $stats             = $orderStatsPerMenu[$menuUuid] ?? null;
-                    $totalTimesOrdered = $stats ? (int) $stats->total_orders_count : 0;
-                    $totalOrderedQty   = $stats ? (int) $stats->total_ordered_quantity : 0;
-
-                    $denominator = $totalOrderedQty + $totalDefectiveQuantity;
-                    $defectiveRatio = $denominator > 0
-                        ? round(($totalDefectiveQuantity / $denominator) * 100, 2)
-                        : 0;
-
-                    return [
-                        'uuid'                       => $menuUuid,
-                        'name'                       => $menu->name,
-                        'code'                       => $menu->code,
-                        'type_menu'                  => $menu->type_menu,
-                        'user_id'                    => $user?->id ?? $first->created_by,
-                        'user_name'                  => $user?->nom_utilisateur ?? 'Inconnu',
-                        'total_times_ordered'        => $totalTimesOrdered,
-                        'total_ordered_quantity'     => $totalOrderedQty,
-                        'total_defective_quantity'   => $totalDefectiveQuantity,
-                        'defective_ratio_percentage' => $defectiveRatio . '%',
-                        'total_revenue_loss'         => $totalRevenueLoss,
-                    ];
-                })
-                ->sortByDesc('total_defective_quantity')
-                ->values();
-        }
-
-        $topMenus = $processedMenus
-            ->filter(fn($item) => $item['type_menu'] === \App\Enums\TypeMenu::MENU->value)
-            ->values();
-
-        $topComplements = $processedMenus
-            ->filter(fn($item) => $item['type_menu'] === \App\Enums\TypeMenu::COMPLEMENT->value)
-            ->values();
-
-        $topDrinks = $processedMenus
-            ->filter(fn($item) => $item['type_menu'] === \App\Enums\TypeMenu::HOT_DRINK->value)
-            ->values();
-
-        // 2. Autres boissons défectueuses (OrderMenuRestaurantDefectiveDrink)
-        $defectiveDrinksItems = OrderMenuRestaurantDefectiveDrink::with([
-            'drink',
-            'drink.drinkConfig',
-            'creator',
-        ])
-            ->where('is_deleted', true)
-            ->whereBetween('created_at', [$startDate, $endDate])
-            ->when($userId, fn($query) => $query->where('created_by', $userId))
-            ->when($drinkUuidFilter, function ($query) use ($drinkUuidFilter) {
-                $query->whereHas('drink', fn($q) => $q->where('drink_restaurant_uuid', $drinkUuidFilter));
-            })
-            ->get()
-            ->filter(fn($def) => $def->drink?->drinkConfig !== null);
-
-        $topOthersMenu = collect();
-
-        if ($defectiveDrinksItems->isNotEmpty()) {
-            $drinkConfigUuids = $defectiveDrinksItems
-                ->map(fn($def) => $def->drink->drink_restaurant_uuid)
-                ->filter()
-                ->unique()
-                ->values();
-
-            $drinkOrderStats = OrderRestaurantDrink::whereIn('drink_restaurant_uuid', $drinkConfigUuids)
-                ->whereBetween('created_at', [$startDate, $endDate])
-                ->select(
-                    'drink_restaurant_uuid',
-                    DB::raw('COUNT(*) as total_orders_count'),
-                    DB::raw('SUM(quantity_exactly) as total_ordered_quantity')
-                )
-                ->groupBy('drink_restaurant_uuid')
-                ->get()
-                ->keyBy('drink_restaurant_uuid');
-
-            $topOthersMenu = $aggregateDefectiveEntries(
-                $defectiveDrinksItems,
-                fn($def) => $def->drink->drink_restaurant_uuid,
-                fn($def) => $def->drink->drinkConfig->display_name,
-                fn($def) => null,
-                fn($def) => $def->drink->unit_price ?? 0,
-                $drinkOrderStats
-            );
-        }
-
-        // 3. Cumulatifs par catégorie + cumul global
         $cumulParCategorie = [
-            'menus'         => $buildCategoryCumul($topMenus),
-            'complements'   => $buildCategoryCumul($topComplements),
-            'drinks'        => $buildCategoryCumul($topDrinks),
-            'others_drinks' => $buildCategoryCumul($topOthersMenu),
+            'menus'         => $buildCumul($topMenus, $statsByType(\App\Enums\TypeMenu::MENU->value)),
+            'complements'   => $buildCumul($topComplements, $statsByType(\App\Enums\TypeMenu::COMPLEMENT->value)),
+            'drinks'        => $buildCumul($topDrinks, $statsByType(\App\Enums\TypeMenu::HOT_DRINK->value)),
+            'others_drinks' => $buildCumul($topOthersDrinks, $drinkStats),
         ];
 
-        $totalDefectiveGlobal = (int) collect($cumulParCategorie)->sum('total_defective_quantity');
-        $totalOrderedGlobal   = (int) collect($cumulParCategorie)->sum('total_ordered_quantity');
-        $totalRevenueGlobal   = (float) collect($cumulParCategorie)->sum('total_revenue_loss');
-        $globalDenominator    = $totalOrderedGlobal + $totalDefectiveGlobal;
-        $globalRatio          = $globalDenominator > 0
-            ? round(($totalDefectiveGlobal / $globalDenominator) * 100, 2)
-            : 0;
-
-        $cumulGlobal = [
-            'total_entries'              => (int) collect($cumulParCategorie)->sum('total_entries'),
-            'unique_items_count'         => (int) collect($cumulParCategorie)->sum('unique_items_count'),
-            'total_times_ordered'        => (int) collect($cumulParCategorie)->sum('total_times_ordered'),
-            'total_ordered_quantity'     => $totalOrderedGlobal,
-            'total_defective_quantity'   => $totalDefectiveGlobal,
-            'defective_ratio_percentage' => $globalRatio . '%',
-            'total_revenue_loss'         => $totalRevenueGlobal,
-        ];
+        $cumulGlobal = $buildCumul(
+            $processedMenus->concat($topOthersDrinks),
+            $menuStats->values()->concat($drinkStats->values())
+        );
 
         return response()->json([
             'success' => true,
             'message' => 'Statistiques des pertes récupérées avec succès.',
             'data' => [
-                'start_date'                => $startDate->format('d-m-Y'),
-                'end_date'                  => $endDate->format('d-m-Y'),
-                'cumul_par_categorie'       => $cumulParCategorie,
-                'cumul_global'              => $cumulGlobal,
-                'top_defective_menus'       => $topMenus,
-                'top_defective_complements' => $topComplements,
-                'top_defective_drinks'      => $topDrinks,
-                'top_defective_others_drinks' => $topOthersMenu,
+                'start_date'                  => $startDate->format('d-m-Y'),
+                'end_date'                    => $endDate->format('d-m-Y'),
+                'cumul_par_categorie'         => $cumulParCategorie,
+                'cumul_global'                => $cumulGlobal,
+                'top_defective_menus'         => $topMenus,
+                'top_defective_complements'   => $topComplements,
+                'top_defective_drinks'        => $topDrinks,
+                'top_defective_others_drinks' => $topOthersDrinks,
             ],
         ]);
     }

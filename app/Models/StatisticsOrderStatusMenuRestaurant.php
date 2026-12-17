@@ -52,7 +52,9 @@ class StatisticsOrderStatusMenuRestaurant extends Model
         'type',
         'cancel_for_new_update_by',
         'rejected_after_validation_by',
-        'rejected_after_validation_at'
+        'rejected_after_validation_at',
+        'make_defective_by',
+        'make_defectve_at'
     ];
 
     protected $dates = [
@@ -71,6 +73,7 @@ class StatisticsOrderStatusMenuRestaurant extends Model
         'created_at',
         'updated_at',
         'deleted_at',
+        'make_defectve_at'
     ];
 
     protected $appends = [
@@ -147,6 +150,10 @@ class StatisticsOrderStatusMenuRestaurant extends Model
     public function make_new_rejected_by()
     {
         return $this->belongsTo(User::class, 'make_new_rejected_by');
+    }
+    public function make_defective_by()
+    {
+        return $this->belongsTo(User::class, 'make_defective_by');
     }
 
 }

@@ -14,6 +14,10 @@ class LogControllerActivity
 {
     public function handle(Request $request, Closure $next): Response
     {
+        if ($request->isMethod('GET') || $request->isMethod('HEAD')) {
+            return $next($request);
+        }
+
         $response = $next($request);
 
         try {
@@ -83,16 +87,16 @@ class LogControllerActivity
             return 'Système';
         }
 
-        $parts = array_filter([
-            $user->login ?? null,
-            $user->nom_utilisateur ?? null,
-        ]);
+        $parts = array_values(array_unique(array_filter(
+            [$user->login ?? null, $user->nom_utilisateur ?? null],
+            fn ($v) => $v !== null && trim((string) $v) !== ''
+        )));
 
         if (!empty($parts)) {
-            return trim(implode(' ', $parts));
+            return implode(' ', array_map(fn ($v) => trim((string) $v), $parts));
         }
 
-        return (string) ($user->login ?? $user->email ?? ('Utilisateur #' . $user->id));
+        return (string) ($user->email ?? ('Utilisateur #' . $user->id));
     }
 
     private function formatDescription(?string $description, string $userName): ?string
@@ -107,14 +111,7 @@ class LogControllerActivity
             return str_replace([':user_name', '{user_name}'], $userName, $text);
         }
 
-        $lower = mb_strtolower($text);
-
-        if (preg_match('/^(afficher|consulter|voir|lister|ajouter|créer|creer|modifier|mettre à jour|supprimer|exporter|importer|valider|activer|désactiver)\b/u', $lower)) {
-            $action = mb_strtolower(mb_substr($text, 0, 1)) . mb_substr($text, 1);
-            return "L'utilisateur {$userName} a exécuté l'action : {$action}";
-        }
-
-        return "L'utilisateur {$userName} : {$text}";
+        return mb_strtoupper(mb_substr($text, 0, 1)) . mb_substr($text, 1);
     }
 
     /**
