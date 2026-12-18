@@ -6168,9 +6168,13 @@ class OrderMenuRestaurantController extends Controller
         ])
             ->where('status', MenuOrderStatus::DEFECTIVE);
 
-        if ($request->filled('date')) {
-            $date = Carbon::createFromFormat('d-m-Y', $request->date)->format('Y-m-d');
-            $query->whereDate('created_at', $date);
+        if ($request->filled('start_date') && $request->filled('end_date')) {
+            $startDate = Carbon::createFromFormat('d-m-Y', $request->start_date)->format('Y-m-d');
+            $endDate = Carbon::createFromFormat('d-m-Y', $request->end_date)->format('Y-m-d');
+            $query->whereBetween('created_at', [
+                Carbon::parse($startDate)->startOfDay(),
+                Carbon::parse($endDate)->endOfDay(),
+            ]);
         } elseif ($request->filled('order_menu_restaurant_date')) {
             $date = Carbon::createFromFormat('d-m-Y', $request->order_menu_restaurant_date)->format('Y-m-d');
             $query->whereDate('order_menu_restaurant_date', $date);
@@ -10217,8 +10221,6 @@ class OrderMenuRestaurantController extends Controller
 
                 $defective->delete();
 
-                StatisticsOrderStatusMenuRestaurant::where(['order_menu_restaurant_item_uuid' => $item->uuid, 'status' => OrderMenuRestaurantItemStatus::DEFECTIVE->value])->delete();
-
                 $hasRemaining = $item->statuses()
                     ->where('status', '!=', OrderMenuRestaurantItemStatus::DEFECTIVE->value)
                     ->exists();
@@ -10472,11 +10474,6 @@ class OrderMenuRestaurantController extends Controller
                         'quantity_accumulated' => DB::raw("GREATEST(quantity_accumulated - {$qty}, 0)"),
                         'updated_by' => $auth->id,
                     ]);
-
-                StatisticsOrderStatusDrink::where([
-                    'order_restaurant_drink_uuid' => $drink->uuid,
-                    'status' => OrderMenuRestaurantItemStatus::DEFECTIVE->value
-                ])->delete();
 
                 OrderMenuRestaurantDefectiveDrink::where('order_restaurant_drink_uuid', $drink->uuid)
                     ->update([

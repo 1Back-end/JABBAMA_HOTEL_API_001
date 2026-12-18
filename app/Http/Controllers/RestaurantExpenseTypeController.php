@@ -432,7 +432,7 @@ class RestaurantExpenseTypeController extends Controller
      * Create a stock adjustment for stock decrease (suppression).
      * @permission RestaurantExpenseTypeController::RestaurantExpenseType
      * @code BAR, RESTAURANT
-     * @permission_desc Afficher la liste des catégories d'encaissements non l'activité du restaurant
+     * @permission_desc Créer une autre dépense
      */
     public function OthersRestaurantExpenseType() {}
 

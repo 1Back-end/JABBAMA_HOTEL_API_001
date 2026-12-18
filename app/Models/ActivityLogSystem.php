@@ -74,6 +74,29 @@ class ActivityLogSystem extends Model
         });
     }
 
+    public static function logAction(
+        string $description,
+        ?string $permission = null,
+        ?string $moduleCode = null,
+        ?int $statusCode = 200
+    ): ?self {
+        try {
+            $user = auth()->user();
+            $userName = $user?->nom_utilisateur ?? $user?->login ?? '';
+
+            return static::create([
+                'permission'   => $permission,
+                'module_code'  => $moduleCode,
+                'description'  => "{$userName} : {$description}",
+                'status_code'  => $statusCode,
+                'performed_at' => now(),
+            ]);
+        } catch (\Throwable $e) {
+            report($e);
+            return null;
+        }
+    }
+
     public function creator(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by');

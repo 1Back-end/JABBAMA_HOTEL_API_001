@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\ActivityLogSystem;
 use App\Models\CashReceiptFamily;
 use App\Models\CashReceiptType;
 use App\Models\Category;
@@ -82,6 +83,12 @@ class CashReceiptTypeController extends Controller
             ]);
 
             DB::commit();
+            ActivityLogSystem::logAction(
+                description: "a créé la catégorie d'encaissement « {$type->name} »",
+                permission: 'CashReceiptTypeController::store',
+                moduleCode: 'BAR, RESTAURANT',
+                statusCode: 201
+            );
 
             return response()->json([
                 'status' => 'success',
@@ -125,6 +132,7 @@ class CashReceiptTypeController extends Controller
         DB::beginTransaction();
 
         try {
+            $oldName = $type->name;
 
             $type->update([
                 'code' => mb_strtoupper(Str::slug($validated['name'], '_')),
@@ -134,7 +142,16 @@ class CashReceiptTypeController extends Controller
                 'updated_by' => auth()->id(),
             ]);
 
+            $freshType = $type->fresh();
+
             DB::commit();
+
+            ActivityLogSystem::logAction(
+                description: "a modifié la catégorie d'encaissement « {$oldName} » en « {$freshType->name} »",
+                permission: 'CashReceiptTypeController::update',
+                moduleCode: 'BAR, RESTAURANT',
+                statusCode: 200
+            );
 
             return response()->json([
                 'status' => 'success',
