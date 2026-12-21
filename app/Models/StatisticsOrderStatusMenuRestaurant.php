@@ -54,7 +54,9 @@ class StatisticsOrderStatusMenuRestaurant extends Model
         'rejected_after_validation_by',
         'rejected_after_validation_at',
         'make_defective_by',
-        'make_defectve_at'
+        'make_defectve_at',
+        'facturated_at',
+        'facturated_by'
     ];
 
     protected $dates = [
@@ -73,7 +75,8 @@ class StatisticsOrderStatusMenuRestaurant extends Model
         'created_at',
         'updated_at',
         'deleted_at',
-        'make_defectve_at'
+        'make_defectve_at',
+        'facturated_at'
     ];
 
     protected $appends = [
@@ -154,6 +157,10 @@ class StatisticsOrderStatusMenuRestaurant extends Model
     public function make_defective_by()
     {
         return $this->belongsTo(User::class, 'make_defective_by');
+    }
+    public function facturated_by()
+    {
+        return $this->belongsTo(User::class, 'facturated_by');
     }
 
 }

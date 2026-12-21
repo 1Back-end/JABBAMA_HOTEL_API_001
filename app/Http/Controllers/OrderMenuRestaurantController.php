@@ -3170,8 +3170,6 @@ class OrderMenuRestaurantController extends Controller
 
             $menu = MenuRestaurant::findOrFail($m['menus_restaurant_uuid']);
 
-            \Log::info('=== DEBUG REDUCTION ===');
-
             $statuses = OrderMenuItemStatus::where('order_menu_restaurant_item_uuid', $existingItem->uuid)->get();
 
             $newQty = (int) $m['quantity'];
@@ -3193,17 +3191,11 @@ class OrderMenuRestaurantController extends Controller
             }
 
             if ($qtyToRemove > 0 && $qtyToRemove > $editableQty) {
-
-                \Log::warning('❌ BLOQUÉ - dépassement autorisé');
-
                 return response()->json([
                     'status' => 'error',
                     'message' => "Impossible de supprimer {$qtyToRemove} \"{$menu->name}\". Maximum autorisé : {$editableQty}.",
                 ], 422);
             }
-
-            \Log::info('✅ PASSÉ');
-
 
             if ($existingItem->status === OrderMenuRestaurantItemStatus::DELIVERED->value) {
                 if ($m['quantity'] < $existingItem->quantity) {
@@ -3239,7 +3231,6 @@ class OrderMenuRestaurantController extends Controller
                 continue;
             }
 
-            \Log::info('=== DEBUG REDUCTION DRINK ===');
 
             $statuses = OrderMenuItemStatusForDrink::where('order_restaurant_drink_uuid', $existingDrink->uuid)->get();
 
@@ -3265,10 +3256,6 @@ class OrderMenuRestaurantController extends Controller
             }
 
             if ($qtyToRemove > 0 && $qtyToRemove > $editableQty) {
-
-                \Log::warning(
-                    '❌ BLOQUÉ DRINK - dépassement autorisé'
-                );
                 return response()->json([
                     'status' => 'error',
                     'message' =>
@@ -3276,9 +3263,6 @@ class OrderMenuRestaurantController extends Controller
                 ], 422);
             }
 
-            \Log::info('✅ PASSÉ DRINK');
-
-            // 🔴 Cas DELIVERED
             if (
                 $existingDrink->status ===
                 OrderMenuRestaurantItemStatus::DELIVERED->value
@@ -3322,7 +3306,6 @@ class OrderMenuRestaurantController extends Controller
 
             if ($existing) {
 
-                // UPDATE (au lieu de delete)
                 $existing->update([
                     'quantity' => $compInput['quantity'] ?? 0,
                     'updated_by' => $auth->id,
@@ -3834,7 +3817,6 @@ class OrderMenuRestaurantController extends Controller
 
         } catch (\Throwable $e) {
             DB::rollBack();
-            // 🔹 Loguer l'erreur complète dans le fichier de logs Laravel
             Log::error('Erreur lors de l’ajout des éléments à la commande', [
                 'order_uuid' => $uuid,
                 'user_id' => $auth->id ?? null,
@@ -3847,8 +3829,6 @@ class OrderMenuRestaurantController extends Controller
             ], 500);
         }
     }
-
-
     /**
      * Helper central la gestion des boissons par statut
      */
@@ -3856,7 +3836,6 @@ class OrderMenuRestaurantController extends Controller
     {
         $requiredQty = (int) $drink->quantity_exactly;
 
-        // 🔹 récupérer toutes les quantités en 1 seule requête
         $allStatuses = $drink->statuses()
             ->whereNull('deleted_at')
             ->get()
@@ -3928,11 +3907,6 @@ class OrderMenuRestaurantController extends Controller
 
         $finalQuantity = (float) $drink->quantity_exactly;
 
-        /*
-        |--------------------------------------------------------------------------
-        | CAS BOISSON COMPOSÉE
-        |--------------------------------------------------------------------------
-        */
         if ($drinkConfig->is_transformable_product) {
 
             $composition = DrinkComposition::with('items.product')
@@ -4010,11 +3984,6 @@ class OrderMenuRestaurantController extends Controller
             }
         }
 
-        /*
-        |--------------------------------------------------------------------------
-        | CAS BOISSON SIMPLE
-        |--------------------------------------------------------------------------
-        */
         else {
 
             $productUuid = $drinkConfig->product_uuid ?? $drink->product_uuid;
@@ -4116,7 +4085,6 @@ class OrderMenuRestaurantController extends Controller
         return null;
     }
     private function syncIncreasedStatusDrink(OrderRestaurantDrink $drink, int $diff, $auth, OrderMenuRestaurant $order) {
-        // 1️⃣ get or create TRANSFERRED
         $statusModel = $drink->statuses()->firstOrCreate(
             [
                 'status' => OrderMenuRestaurantItemStatus::TRANSFERRED->value,
@@ -4139,12 +4107,10 @@ class OrderMenuRestaurantController extends Controller
             'updated_by' => $auth->id
         ]);
 
-        // 2️⃣ clean stats
         StatisticsOrderStatusDrink::where('order_restaurant_drink_uuid', $drink->uuid)
             ->where('status', OrderMenuRestaurantItemStatus::TRANSFERRED->value)
             ->delete();
 
-        // 3️⃣ recreate stats
         StatisticsOrderStatusDrink::create([
             'order_restaurant_drink_uuid' => $drink->uuid,
             'order_menu_restaurant_uuid' => $order->uuid,
@@ -4790,8 +4756,6 @@ class OrderMenuRestaurantController extends Controller
         return null;
     }
 
-
-
     /**
      * Helper central pour ajouter de la quantité à un statut en gérant le cumul historique
      */
@@ -5337,7 +5301,6 @@ class OrderMenuRestaurantController extends Controller
     }
     private function syncIncreasedStatus(OrderMenuRestaurantItem $item, int $diff, $auth, OrderMenuRestaurant $order)
     {
-        // 1️⃣ Récupération ou création du statut TRANSFERRED
         $statusModel = $item->statuses()->firstOrCreate(
             ['status' => OrderMenuRestaurantItemStatus::TRANSFERRED->value],
             [
@@ -6366,6 +6329,71 @@ class OrderMenuRestaurantController extends Controller
         }
     }
 
+    public function show_defective(string $uuid)
+    {
+        try {
+            $defective = OrderMenuRestaurantItemStatus::DEFECTIVE->value;
+
+            $orderMenu = OrderMenuRestaurant::with([
+                'deletedItems.deletedBy:id,nom_utilisateur,email',
+                'roomService:uuid,prices',
+                'restaurantTable:uuid,code,table_number',
+                'creator:id,nom_utilisateur',
+                'updater:id,nom_utilisateur',
+                'validator:id,nom_utilisateur',
+                'cancelor:id,nom_utilisateur',
+                'restaurant_room:uuid,code,type,rooms_number',
+                'partners_restaurant:uuid,code,full_name,amount_allocated,amount_allocated_total',
+                'menu_restaurant:uuid,code,name',
+                'free_client_for_restaurant:uuid,code,full_name,amount_allocated,amount_allocated_total',
+                'salesCategory:uuid,name,start_time,end_time',
+                'payment.regulations.method',
+                'payment',
+                'roomService.paymentLines' => fn ($q) => $q
+                    ->whereNull('deleted_at')
+                    ->whereHas('payment', fn ($p) => $p->where('order_menu_restaurant_uuid', $uuid)),
+                'items' => fn ($q) => $q->where('status', $defective)->with([
+                    'menu:uuid,code,name,have_complements,type_complement_menu,have_drinks',
+                    'virtuals.product:uuid,name,code',
+                    'rejector:id,nom_utilisateur',
+                    'statuses',
+                    'defectiveItems',
+                    'defectiveByUser:id,nom_utilisateur',
+                    'restoredByUser:id,nom_utilisateur',
+                    'cancelForNewUpdateBy:id,nom_utilisateur',
+                    'rejectedAfterValidationByUser:id,nom_utilisateur',
+                    'complements.complement',
+                    'paymentLines',
+                ]),
+                'drinks' => fn ($q) => $q->where('status', $defective)->with([
+                    'drinkConfig.product',
+                    'rejector:id,nom_utilisateur',
+                    'statuses',
+                    'defectiveDrinks',
+                    'defectiveByUser:id,nom_utilisateur',
+                    'restoredByUser:id,nom_utilisateur',
+                    'cancelForNewUpdateBy:id,nom_utilisateur',
+                    'rejectedAfterValidationByUser:id,nom_utilisateur',
+                    'paymentLines',
+                ]),
+            ])->where('uuid', $uuid)->firstOrFail();
+
+            return response()->json([
+                'success' => true,
+                'message' => "Détails de la commande '{$orderMenu->code}' récupérés avec succès.",
+                'data'    => $orderMenu,
+            ]);
+        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException) {
+            return response()->json(['success' => false, 'message' => 'Commande introuvable.'], 404);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Impossible de récupérer les détails de la commande pour le moment.',
+                'error'   => $e->getMessage(),
+            ], 500);
+        }
+    }
+
 
     /**
      * Display a listing of the resource.
@@ -6496,8 +6524,6 @@ class OrderMenuRestaurantController extends Controller
             }
         }
     }
-
-
 
     /**
      * Display a listing of the resource.
@@ -6941,6 +6967,7 @@ class OrderMenuRestaurantController extends Controller
         });
     }
 
+
     /**
      * Display a listing of the resource.
      * @permission OrderMenuRestaurantController::GenerateFacture
@@ -6951,9 +6978,20 @@ class OrderMenuRestaurantController extends Controller
     {
         $auth = auth()->user();
 
-        $request->validate([
+        $validated = \Illuminate\Support\Facades\Validator::make($request->json()->all(), [
             'password' => 'required|string'
+        ])->validate();
+
+        $request->validate([
+            'date' => 'nullable|date_format:d-m-Y',
         ]);
+
+        $now = now();
+        $sentDate = $request->query('date');
+
+        $date_or_action = $sentDate
+            ? \Carbon\Carbon::createFromFormat('d-m-Y', $sentDate)->setTime($now->hour, $now->minute, $now->second)
+            : $now;
 
         if (!Hash::check($request->password, $auth->password)) {
             return response()->json([
@@ -6962,7 +7000,7 @@ class OrderMenuRestaurantController extends Controller
             ], 403);
         }
 
-        return DB::transaction(function () use ($uuid, $auth) {
+        return DB::transaction(function () use ($uuid, $auth,$date_or_action) {
 
             $order = OrderMenuRestaurant::where('uuid', $uuid)
                 ->with(['items.virtuals', 'drinks.virtuals', 'drinks.drinkConfig'])
@@ -7014,6 +7052,18 @@ class OrderMenuRestaurantController extends Controller
                 $item->update([
                     'regulation_status' => $itemRegulationStatus,
                     'updated_by'        => $auth->id
+                ]);
+
+                StatisticsOrderStatusMenuRestaurant::create([
+                    'order_menu_restaurant_uuid'      => $order->uuid,
+                    'order_menu_restaurant_item_uuid' => $item->uuid,
+                    'type'                            => 'menu',
+                    'quantity'                        => (int) ($item->quantity_exactly ?? $item->quantity ?? 0),
+                    'status'                          => OrderMenuRestaurantItemStatus::FACTURATE->value,
+                    'facturated_at'                   => $date_or_action,
+                    'facturated_by'                   => $auth->id,
+                    'created_by'                      => $auth->id,
+                    'updated_by'                      => $auth->id,
                 ]);
 
                 if ($item->is_stock_deducted || $item->virtuals->isEmpty()) {
@@ -7123,6 +7173,17 @@ class OrderMenuRestaurantController extends Controller
                 $drink->update([
                     'regulation_status' => $drinkRegulationStatus,
                     'updated_by'        => $auth->id
+                ]);
+
+                StatisticsOrderStatusDrink::create([
+                    'order_menu_restaurant_uuid'   => $order->uuid,
+                    'order_restaurant_drink_uuid'  => $drink->uuid,
+                    'quantity'                     => (int) ($drink->quantity_exactly ?? $drink->quantity ?? 0),
+                    'status'                       => OrderMenuRestaurantItemStatus::FACTURATE->value,
+                    'facturated_at'                => $date_or_action,
+                    'facturated_by'                => $auth->id,
+                    'created_by'                   => $auth->id,
+                    'updated_by'                   => $auth->id,
                 ]);
 
                 if ($drink->is_stock_deducted || $drink->virtuals->isEmpty()) {
@@ -9009,15 +9070,45 @@ class OrderMenuRestaurantController extends Controller
         }
     }
 
+    /**
+     * Détermine si un article (menu ou boisson) ne bloque plus le passage
+     * de la commande globale au statut « Servi ».
+     *
+     * @param  mixed  $item  Ligne de commande (item ou drink)
+     */
+    private function isLineEffectivelyDelivered($line): bool
+    {
+        $requiredQty = (int) ($line->quantity_exactly ?? 0);
+        if ($line->status === OrderMenuRestaurantItemStatus::DEFECTIVE->value && $requiredQty <= 0) {
+            return true;
+        }
+        if ($requiredQty <= 0) {
+            return true;
+        }
 
+        return $this->deliveredQty($line) >= $requiredQty;
+    }
 
+    private function deliveredQty($line): int
+    {
+        if ($line->relationLoaded('statuses')) {
+            return (int) $line->statuses
+                ->where('status', OrderMenuRestaurantItemStatus::DELIVERED->value)
+                ->whereNull('deleted_at')
+                ->sum('quantity');
+        }
+
+        return (int) $line->statuses()
+            ->where('status', OrderMenuRestaurantItemStatus::DELIVERED->value)
+            ->whereNull('deleted_at')
+            ->sum('quantity');
+    }
     /**
      * Rafraîchit le statut global d'une commande.
      * @param string $type Type d'items à considérer ('menu' ou 'drink')
      */
     private function checkIfAllOrderIsDelivered($allItems): string
     {
-        // Si la commande est vide, elle n'est pas livrée
         if ($allItems->isEmpty()) {
             return MenuOrderStatus::TRANSFERRED->value;
         }
@@ -9056,27 +9147,50 @@ class OrderMenuRestaurantController extends Controller
     private function refreshOrderStatus(OrderMenuRestaurant $order): void
     {
         $order->load(['items.statuses', 'drinks.statuses']);
-        $allItems = $order->items->merge($order->drinks);
+        $allItems = $order->items->toBase()->concat($order->drinks);
 
         if ($allItems->isEmpty()) {
             return;
         }
 
-        $allDelivered = $allItems->every(function ($item) {
-            $deliveredQty = (int) $item->statuses()
-                ->where('status', OrderMenuRestaurantItemStatus::DELIVERED->value)
-                ->whereNull('deleted_at')
-                ->sum('quantity');
-            $requiredQty = (int) $item->quantity_exactly;
-            return $deliveredQty === $requiredQty && $requiredQty > 0;
-        });
+        $deliveredQty = fn ($item) => (int) $item->statuses()
+            ->where('status', OrderMenuRestaurantItemStatus::DELIVERED->value)
+            ->whereNull('deleted_at')
+            ->sum('quantity');
 
-        $anyDelivered = $allItems->contains(function ($item) {
-            return (int) $item->statuses()
-                    ->where('status', OrderMenuRestaurantItemStatus::DELIVERED->value)
-                    ->whereNull('deleted_at')
-                    ->sum('quantity') > 0;
-        });
+        $isEmptyDefective = fn ($item) =>
+            $item->status === OrderMenuRestaurantItemStatus::DEFECTIVE->value
+            && (int) $item->quantity_exactly === 0;
+
+        if ($allItems->contains($isEmptyDefective)) {
+            $remainingItems = $allItems->reject($isEmptyDefective);
+
+            if ($remainingItems->isNotEmpty()) {
+                $allRemainingDelivered = $remainingItems->every(
+                    fn ($item) => (int) $item->quantity_exactly > 0
+                        && $deliveredQty($item) >= (int) $item->quantity_exactly
+                );
+
+                if ($allRemainingDelivered) {
+                    $order->status = MenuOrderStatus::DELIVERED->value;
+                    $order->save();
+                    return;
+                }
+
+                if ($remainingItems->contains(fn ($item) => $deliveredQty($item) > 0)) {
+                    $order->status = MenuOrderStatus::PARTIAL_DELIVERED->value;
+                    $order->save();
+                    return;
+                }
+            }
+        }
+
+        $allDelivered = $allItems->every(
+            fn ($item) => (int) $item->quantity_exactly > 0
+                && $deliveredQty($item) === (int) $item->quantity_exactly
+        );
+
+        $anyDelivered = $allItems->contains(fn ($item) => $deliveredQty($item) > 0);
 
         if ($allDelivered) {
             $order->status = MenuOrderStatus::DELIVERED->value;
@@ -11430,7 +11544,8 @@ class OrderMenuRestaurantController extends Controller
             'make_cancel_for_new_update_by:id,nom_utilisateur',
             'make_new_rejected_by:id,nom_utilisateur',
             'rejected_after_validation_by:id,nom_utilisateur',
-            'make_defective_by:id,nom_utilisateur'
+            'make_defective_by:id,nom_utilisateur',
+            'facturated_by:id,nom_utilisateur'
         ])
             ->where('order_menu_restaurant_uuid', $orderUuid)
             ->where('order_menu_restaurant_item_uuid', $itemUuid)
@@ -11476,7 +11591,8 @@ class OrderMenuRestaurantController extends Controller
             'make_cancel_for_new_update_by:id,nom_utilisateur',
             'make_new_rejected_by:id,nom_utilisateur',
             'rejected_after_validation_by:id,nom_utilisateur',
-            'make_defective_by:id,nom_utilisateur'
+            'make_defective_by:id,nom_utilisateur',
+            'facturated_by:id,nom_utilisateur'
         ])
             ->where('order_menu_restaurant_uuid', $orderUuid)
             ->where('order_restaurant_drink_uuid', $itemUuid)

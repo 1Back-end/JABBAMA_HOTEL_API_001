@@ -54,7 +54,9 @@ class StatisticsOrderStatusDrink extends Model
         'rejected_after_validation_at',
         'rejected_after_validation_by',
         'make_defective_by',
-        'make_defectve_at'
+        'make_defectve_at',
+        'facturated_at',
+        'facturated_by'
     ];
 
     protected $dates = [
@@ -74,7 +76,8 @@ class StatisticsOrderStatusDrink extends Model
         'created_at',
         'updated_at',
         'deleted_at',
-        'make_defectve_at'
+        'make_defectve_at',
+        'facturated_at'
     ];
 
     protected static function boot()
@@ -146,5 +149,9 @@ class StatisticsOrderStatusDrink extends Model
     public function make_defective_by()
     {
         return $this->belongsTo(User::class, 'make_defective_by');
+    }
+    public function facturated_by()
+    {
+        return $this->belongsTo(User::class, 'facturated_by');
     }
 }

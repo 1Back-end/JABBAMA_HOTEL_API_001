@@ -37,7 +37,8 @@ class  PurchaseOrderNotification extends Model
         'is_for_orders',
         'is_for_approvisionnements',
         'is_deduction_stock',
-        'stocks_deductions_uuid'
+        'stocks_deductions_uuid',
+        'is_passation'
     ];
 
     protected $appends = ['status_label'];
@@ -50,6 +51,11 @@ class  PurchaseOrderNotification extends Model
     protected $casts = [
         'is_read' => 'boolean',
         'read_at' => 'datetime',
+        'is_passation' => 'boolean',
+        'is_deduction_stock' => 'boolean',
+        'is_for_approvisionnements' => 'boolean',
+        'is_for_orders' => 'boolean',
+        'is_stock_adjustment' => 'boolean',
     ];
 
     protected static function boot()

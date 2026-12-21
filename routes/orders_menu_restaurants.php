@@ -62,3 +62,4 @@ Route::get('/historics_encaissements_and_recouvrements', [\App\Http\Controllers\
 Route::get('/orders_menu_restaurants/historics_item/{orderUuid}/{itemUuid}', [\App\Http\Controllers\OrderMenuRestaurantController::class, 'getByItem']);
 Route::get('/orders_menu_restaurants/historics_drinks/{orderUuid}/{itemUuid}', [\App\Http\Controllers\OrderMenuRestaurantController::class, 'getByDrinks']);
 Route::get('/orders_menu_restaurants_defectieux', [\App\Http\Controllers\OrderMenuRestaurantController::class, 'index_defectieux']);
+Route::get('/orders_menu_restaurants/{uuid}/show_defective', [\App\Http\Controllers\OrderMenuRestaurantController::class, 'show_defective']);

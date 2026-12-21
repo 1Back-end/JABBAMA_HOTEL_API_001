@@ -166,6 +166,7 @@ class PassationController extends Controller
                 'message'        => $message,
                 'user_id'        => $userId,
                 'read_at'        => now(),
+                'is_passation'   => true,
                 'created_by'     => $createdBy,
             ];
             \App\Models\PurchaseOrderNotification::create($notificationData);

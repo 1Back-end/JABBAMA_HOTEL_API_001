@@ -16,6 +16,7 @@ use App\Models\PurchaseOrder;
 use App\Models\StockAdjustment;
 use App\Models\StockAdjustmentItem;
 
+use App\Models\Trait\LogsActivity;
 use App\Models\Warehouse;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -33,6 +34,12 @@ use Maatwebsite\Excel\Facades\Excel;
  */
 class StockAdjustmentController extends Controller
 {
+    use LogsActivity;
+
+    protected static function auditModuleCode(): string
+    {
+        return 'STOCK_ADJUSTMENT';
+    }
     public function typeStockAdjustment()
     {
         return response()->json([
@@ -165,6 +172,7 @@ class StockAdjustmentController extends Controller
             }
 
             $actionLabel = StockAdjustmentAction::LABEL((int) $data['action']);
+            $reference   = $adjustment->reference ?? $adjustment->uuid;
 
             $message = sprintf(
                 'Nouvelle régularisation de stock (%s - %s) en attente de validation.',
@@ -179,6 +187,15 @@ class StockAdjustmentController extends Controller
                 message: $message,
                 managerIds: [$auth->id],
                 warehouseUuid: $data['warehouse_uuid']
+            );
+
+            $this->logBusinessAction(
+                description: "Création d'une régularisation de stock ({$actionLabel}) en attente de validation.",
+                reference: $reference,
+                entityType: 'stock_adjustment',
+                entityUuid: $adjustment->uuid,
+                permission: $requiredPermission,
+                statusCode: 201
             );
 
             DB::commit();
@@ -368,6 +385,16 @@ class StockAdjustmentController extends Controller
             $stock_adjustment->whereBetween('created_at', [$start_date, $end_date]);
         } else {
             $stock_adjustment->whereDate('created_at', Carbon::today());
+        }
+
+        if (!$auth->is_super_admin) {
+            $stock_adjustment->where(function ($q) use ($auth) {
+                $q->whereHas('warehouse.managers', function ($qw) use ($auth) {
+                    $qw->where('warehouse_managers.user_id', $auth->id)
+                        ->whereNull('warehouse_managers.deleted_at');
+                })
+                    ->orWhere('created_by', $auth->id);
+            });
         }
 
         if ($search = trim($request->input('search'))) {
@@ -583,6 +610,10 @@ class StockAdjustmentController extends Controller
             ->where('uuid', $uuid)
             ->firstOrFail();
 
+        $reference    = $adjustment->reference ?? $adjustment->uuid;
+        $wasValidated = $adjustment->status === 'validated';
+        $actionLabel  = StockAdjustmentAction::LABEL((int) $adjustment->action);
+
         DB::beginTransaction();
 
         try {
@@ -600,7 +631,6 @@ class StockAdjustmentController extends Controller
                     try {
                         $actionEnum = StockAdjustmentAction::from($adjustment->action);
                     } catch (\ValueError $e) {
-                        // Action invalide, on ignore cet item
                         continue;
                     }
 
@@ -622,6 +652,18 @@ class StockAdjustmentController extends Controller
             $adjustment->delete();
 
             DB::commit();
+
+            $description = $wasValidated
+                ? "Suppression d'une régularisation de stock ({$actionLabel}) avec restauration du stock."
+                : "Suppression d'une régularisation de stock ({$actionLabel}).";
+
+            $this->logBusinessAction(
+                description: $description,
+                reference: $reference,
+                entityType: 'stock_adjustment',
+                entityUuid: $adjustment->uuid,
+                statusCode: 200
+            );
 
             return response()->json([
                 'status'  => 'success',

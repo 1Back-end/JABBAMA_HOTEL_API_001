@@ -78,16 +78,24 @@ class ActivityLogSystem extends Model
         string $description,
         ?string $permission = null,
         ?string $moduleCode = null,
-        ?int $statusCode = 200
+        ?int $statusCode = 200,
+        ?string $reference = null,
+        ?string $entityType = null,
+        ?string $entityUuid = null
     ): ?self {
         try {
             $user = auth()->user();
             $userName = $user?->nom_utilisateur ?? $user?->login ?? '';
 
+            $prefixRef = $reference ? "[{$reference}] " : '';
+
             return static::create([
                 'permission'   => $permission,
                 'module_code'  => $moduleCode,
-                'description'  => "{$userName} : {$description}",
+                'reference'    => $reference,
+                'entity_type'  => $entityType,
+                'entity_uuid'  => $entityUuid,
+                'description'  => "{$userName} : {$prefixRef}{$description}",
                 'status_code'  => $statusCode,
                 'performed_at' => now(),
             ]);

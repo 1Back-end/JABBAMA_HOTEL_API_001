@@ -160,7 +160,6 @@ class StockDeductionController extends Controller
     public function index(Request $request)
     {
 
-        $auth = auth()->user();
         $perPage = $request->input('limit', 25);
         $page = $request->input('page', 1);
         $deduction = StockDeduction::with([

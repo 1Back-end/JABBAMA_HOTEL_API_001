@@ -129,7 +129,6 @@ class ProductController extends Controller
         DB::beginTransaction();
 
         try {
-            // Validation des champs
             $validated = $request->validate([
                 'name' => 'required|string|max:255|unique:produits,name',
                 'description' => 'nullable|string',

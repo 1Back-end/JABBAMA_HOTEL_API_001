@@ -34,12 +34,19 @@ class DecisionalNotification extends Model
         'updated_by',
         'is_for_orders',
         'is_for_approvisionnements',
-        'stocks_deductions_uuid'
+        'stocks_deductions_uuid',
+        'is_deduction_stock',
+        'is_passation'
     ];
 
     protected $casts = [
         'is_read' => 'boolean',
         'read_at' => 'datetime',
+        'is_deduction_stock' => 'boolean',
+        'is_stock_adjustment' => 'boolean',
+        'is_for_orders' => 'boolean',
+        'is_for_approvisionnements' => 'boolean',
+        'is_passation' => 'boolean',
     ];
 
     protected $appends = ['status_label'];
