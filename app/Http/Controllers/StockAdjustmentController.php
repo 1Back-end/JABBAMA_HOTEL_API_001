@@ -34,12 +34,6 @@ use Maatwebsite\Excel\Facades\Excel;
  */
 class StockAdjustmentController extends Controller
 {
-    use LogsActivity;
-
-    protected static function auditModuleCode(): string
-    {
-        return 'STOCK_ADJUSTMENT';
-    }
     public function typeStockAdjustment()
     {
         return response()->json([
@@ -189,14 +183,6 @@ class StockAdjustmentController extends Controller
                 warehouseUuid: $data['warehouse_uuid']
             );
 
-            $this->logBusinessAction(
-                description: "Création d'une régularisation de stock ({$actionLabel}) en attente de validation.",
-                reference: $reference,
-                entityType: 'stock_adjustment',
-                entityUuid: $adjustment->uuid,
-                permission: $requiredPermission,
-                statusCode: 201
-            );
 
             DB::commit();
 

@@ -21,6 +21,8 @@ class PurchaseOrder extends Model
     public $incrementing = false;
     protected $keyType = 'string';
 
+    protected static bool $loggingActivity = false;
+
     protected $fillable = [
         'reference',
         'type',
@@ -55,9 +57,10 @@ class PurchaseOrder extends Model
 
 
 
-    public static function boot()
+    public static function boot(): void
     {
         parent::boot();
+
         static::creating(function ($model) {
             $prefix = '#';
             $timestamp = now()->format('ymdHi');
@@ -65,6 +68,182 @@ class PurchaseOrder extends Model
             $random = strtoupper(Str::random(7));
             $model->reference = $prefix . $timestamp . $random;
             $model->uuid = (string) Str::uuid();
+        });
+
+        static::created(function (self $model): void {
+            if (static::$loggingActivity) {
+                return;
+            }
+
+            $model->recordActivity(
+                "Création de la commande de stocks « {$model->reference} »",
+                $model->created_by
+            );
+        });
+
+        static::updated(function (self $model): void {
+            if (static::$loggingActivity) {
+                return;
+            }
+
+            $changes = collect($model->getChanges())
+                ->except(['updated_at', 'deleted_at'])
+                ->all();
+
+            if ($changes === []) {
+                return;
+            }
+
+            $actorId = $model->updated_by;
+
+            if (array_key_exists('status', $changes)) {
+                $status = (string) $model->status;
+                $motif = $model->motif_rejet ? " (motif : {$model->motif_rejet})" : '';
+
+                $description = match ($status) {
+                    PurchaseOrdersStatus::VALIDATED->value => "Validation de la commande de stocks « {$model->reference} »",
+                    PurchaseOrdersStatus::REJECTED->value => "Rejet de la commande de stocks « {$model->reference} »{$motif}",
+                    PurchaseOrdersStatus::CANCEL->value => "Annulation de la commande de stocks « {$model->reference} »{$motif}",
+                    PurchaseOrdersStatus::CLOSED->value => "Clôture de la commande de stocks « {$model->reference} »",
+                    PurchaseOrdersStatus::PARTIALLY_CLOSED->value => "Clôture partielle de la commande de stocks « {$model->reference} »",
+                    PurchaseOrdersStatus::OPEN->value => "Transfert de la commande de stocks « {$model->reference} »",
+                    PurchaseOrdersStatus::IN_DISCUSS->value => "Mise en discussion de la commande de stocks « {$model->reference} »",
+                    PurchaseOrdersStatus::DRAFT->value => "Remise en brouillon de la commande de stocks « {$model->reference} »",
+                    default => "Changement de statut de la commande de stocks « {$model->reference} » (" .
+                        PurchaseOrdersStatus::safeLabel($model->getOriginal('status')) .
+                        ' → ' .
+                        PurchaseOrdersStatus::safeLabel($status) . ')',
+                };
+
+                $model->recordActivity($description, $actorId);
+
+                $otherChanges = collect($changes)
+                    ->except([
+                        'status',
+                        'approved_by',
+                        'approved_at',
+                        'closed_at',
+                        'transfered_by',
+                        'transfered_at',
+                        'motif_rejet',
+                        'updated_by',
+                    ])
+                    ->all();
+
+                if ($otherChanges === []) {
+                    return;
+                }
+            }
+
+            $model->recordActivity("Modification de la commande de stocks « {$model->reference} »", $actorId);
+        });
+
+        static::deleted(function (self $model): void {
+            if (static::$loggingActivity) {
+                return;
+            }
+
+            $description = $model->isForceDeleting()
+                ? "Suppression définitive de la commande de stocks « {$model->reference} »"
+                : "Suppression de la commande de stocks « {$model->reference} »";
+
+            $model->recordActivity($description, $model->updated_by ?? auth()->id());
+        });
+
+        static::restored(function (self $model): void {
+            if (static::$loggingActivity) {
+                return;
+            }
+
+            $model->recordActivity(
+                "Restauration de la commande de stocks « {$model->reference} »",
+                $model->updated_by ?? auth()->id()
+            );
+        });
+    }
+
+    public function approve(int|string $userId): void
+    {
+        $this->runWithoutAutoLog(function () use ($userId): void {
+            $this->update([
+                'status' => PurchaseOrdersStatus::VALIDATED->value,
+                'approved_by' => $userId,
+                'approved_at' => now(),
+                'updated_by' => $userId,
+            ]);
+        });
+
+        $this->recordActivity("Validation de la commande de stocks « {$this->reference} »", $userId);
+    }
+
+    public function reject(int|string $userId, string $motif): void
+    {
+        $this->runWithoutAutoLog(function () use ($userId, $motif): void {
+            $this->update([
+                'status' => PurchaseOrdersStatus::REJECTED->value,
+                'motif_rejet' => $motif,
+                'updated_by' => $userId,
+            ]);
+        });
+
+        $this->recordActivity("Rejet de la commande de stocks « {$this->reference} » (motif : {$motif})", $userId);
+    }
+
+    public function cancel(int|string $userId, ?string $motif = null): void
+    {
+        $this->runWithoutAutoLog(function () use ($userId, $motif): void {
+            $payload = [
+                'status' => PurchaseOrdersStatus::CANCEL->value,
+                'updated_by' => $userId,
+            ];
+
+            if ($motif !== null && $motif !== '') {
+                $payload['motif_rejet'] = $motif;
+            }
+
+            $this->update($payload);
+        });
+
+        $suffix = $motif ? " (motif : {$motif})" : '';
+        $this->recordActivity("Annulation de la commande de stocks « {$this->reference} »{$suffix}", $userId);
+    }
+
+    public function close(int|string $userId, bool $partial = false): void
+    {
+        $status = $partial
+            ? PurchaseOrdersStatus::PARTIALLY_CLOSED
+            : PurchaseOrdersStatus::CLOSED;
+
+        $this->runWithoutAutoLog(function () use ($userId, $status): void {
+            $this->update([
+                'status' => $status->value,
+                'closed_at' => now(),
+                'updated_by' => $userId,
+            ]);
+        });
+
+        $label = $partial ? 'Clôture partielle' : 'Clôture';
+        $this->recordActivity("{$label} de la commande de stocks « {$this->reference} »", $userId);
+    }
+
+    protected function runWithoutAutoLog(callable $callback): void
+    {
+        static::$loggingActivity = true;
+
+        try {
+            $callback();
+        } finally {
+            static::$loggingActivity = false;
+        }
+    }
+
+    protected function recordActivity(string $description, int|string|null $userId = null): void
+    {
+        $this->runWithoutAutoLog(function () use ($description, $userId): void {
+            ActivityLogSystem::record(
+                description: $description,
+                userId: $userId
+            );
         });
     }
 

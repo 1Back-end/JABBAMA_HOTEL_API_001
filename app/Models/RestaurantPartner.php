@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
@@ -11,13 +12,14 @@ use Illuminate\Support\Str;
 
 class RestaurantPartner extends Model
 {
-    use HasFactory, SoftDeletes;
-
+    use HasFactory, SoftDeletes,HasUuids;
 
     protected $table = 'restaurant_partners';
     protected $primaryKey = 'uuid';
     public $incrementing = false;
     protected $keyType = 'string';
+
+    protected static bool $loggingActivity = false;
 
     protected $fillable = [
         'uuid',
@@ -38,7 +40,13 @@ class RestaurantPartner extends Model
         'is_whatsapp',
         'is_second_whatsapp',
         'amount_allocated',
-        'amount_allocated_total'
+        'amount_allocated_total',
+    ];
+
+    protected $casts = [
+        'active' => 'boolean',
+        'is_whatsapp' => 'boolean',
+        'is_second_whatsapp' => 'boolean',
     ];
 
     protected $appends = ['logo_partners'];
@@ -48,8 +56,10 @@ class RestaurantPartner extends Model
         parent::boot();
 
         static::creating(function ($partenaire) {
-            $partenaire->uuid = (string) Str::uuid();
-            $partenaire->code = self::generateCode();
+
+            if (! $partenaire->code) {
+                $partenaire->code = self::generateCode();
+            }
 
             if (empty($partenaire->full_name)) {
                 $partenaire->full_name = strtoupper(trim($partenaire->first_name . ' ' . ($partenaire->last_name ?? '')));
@@ -59,8 +69,89 @@ class RestaurantPartner extends Model
         static::updating(function ($partenaire) {
             $partenaire->full_name = strtoupper(trim($partenaire->first_name . ' ' . ($partenaire->last_name ?? '')));
         });
+
+        static::created(function (self $partenaire): void {
+            if (static::$loggingActivity) {
+                return;
+            }
+
+            $label = $partenaire->partnerLabel();
+            $actorId = $partenaire->created_by ?? auth()->id();
+
+            $partenaire->recordActivity("Création du partenaire « {$label} »", $actorId);
+        });
+
+        static::updated(function (self $partenaire): void {
+            if (static::$loggingActivity) {
+                return;
+            }
+
+            $changes = $partenaire->getChanges();
+            unset($changes['updated_at'], $changes['updated_by'], $changes['full_name']);
+
+            if (empty($changes)) {
+                return;
+            }
+
+            $label = $partenaire->partnerLabel();
+            $actorId = $partenaire->updated_by ?? auth()->id();
+
+            if (array_key_exists('active', $changes)) {
+                $action = $partenaire->active ? 'Activation' : 'Désactivation';
+                $partenaire->recordActivity("{$action} du partenaire « {$label} »", $actorId);
+                return;
+            }
+
+            $partenaire->recordActivity("Modification du partenaire « {$label} »", $actorId);
+        });
+
+        static::deleted(function (self $partenaire): void {
+            if (static::$loggingActivity) {
+                return;
+            }
+
+            $label = $partenaire->partnerLabel();
+            $actorId = $partenaire->updated_by ?? auth()->id();
+
+            $description = $partenaire->isForceDeleting()
+                ? "Suppression définitive du partenaire « {$label} »"
+                : "Suppression du partenaire « {$label} »";
+
+            $partenaire->recordActivity($description, $actorId);
+        });
     }
 
+    protected function partnerLabel(): string
+    {
+        $fullName = trim((string) ($this->full_name ?: (($this->first_name ?? '') . ' ' . ($this->last_name ?? ''))));
+
+        if ($fullName !== '') {
+            return $fullName;
+        }
+
+        return $this->code ?: "#{$this->uuid}";
+    }
+
+    protected function runWithoutAutoLog(callable $callback): void
+    {
+        static::$loggingActivity = true;
+
+        try {
+            $callback();
+        } finally {
+            static::$loggingActivity = false;
+        }
+    }
+
+    protected function recordActivity(string $description, int|string|null $userId = null): void
+    {
+        $this->runWithoutAutoLog(function () use ($description, $userId): void {
+            ActivityLogSystem::record(
+                description: $description,
+                userId: $userId
+            );
+        });
+    }
 
     /** ===========================
      *  CODE GENERATOR
@@ -76,6 +167,7 @@ class RestaurantPartner extends Model
         } else {
             $number = 1;
         }
+
         do {
             $generatedCode = $prefix . str_pad($number, 8, '0', STR_PAD_LEFT);
             $exists = self::withTrashed()->where('code', $generatedCode)->exists();
@@ -104,8 +196,10 @@ class RestaurantPartner extends Model
         if ($media) {
             return Storage::disk($media->disk)->url($media->path);
         }
+
         return null;
     }
+
     public function medias(): MorphMany
     {
         return $this->morphMany(Medias::class, 'mediable');

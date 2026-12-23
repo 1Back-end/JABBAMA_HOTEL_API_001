@@ -73,35 +73,35 @@ class CashReceiptTypeController extends Controller
         DB::beginTransaction();
 
         try {
-
             $type = CashReceiptType::create([
                 'code' => mb_strtoupper(Str::slug($validated['name'], '_')),
                 'name' => mb_strtoupper($validated['name']),
                 'slug' => mb_strtoupper($validated['name']),
-                'is_linked_to_turnover' => $validated['is_linked_to_turnover'],
+                'is_linked_to_turnover' => $validated['is_linked_to_turnover'] ?? false,
                 'created_by' => auth()->id(),
             ]);
 
             DB::commit();
-            ActivityLogSystem::logAction(
-                description: "a créé la catégorie d'encaissement « {$type->name} »",
-                permission: 'CashReceiptTypeController::store',
-                moduleCode: 'BAR, RESTAURANT',
-                statusCode: 201
-            );
 
             return response()->json([
                 'status' => 'success',
-                'message' => 'Type d\'encaissement créé avec succès.',
-                'data' => $type
+                'message' => "Type d'encaissement créé avec succès.",
+                'data' => $type,
             ], 201);
-
-        } catch (\Exception $e) {
-
+        } catch (\Throwable $e) {
             DB::rollBack();
+
+            Log::error('Erreur création CashReceiptType', [
+                'message' => $e->getMessage(),
+                'user_id' => auth()->id(),
+                'request_name' => $validated['name'] ?? $request->input('name'),
+                'file' => $e->getFile(),
+                'line' => $e->getLine(),
+            ]);
+
             return response()->json([
                 'status' => 'error',
-                'message' => 'Erreur lors de la création.'
+                'message' => 'Erreur lors de la création.',
             ], 500);
         }
     }
@@ -132,7 +132,6 @@ class CashReceiptTypeController extends Controller
         DB::beginTransaction();
 
         try {
-            $oldName = $type->name;
 
             $type->update([
                 'code' => mb_strtoupper(Str::slug($validated['name'], '_')),
@@ -142,16 +141,7 @@ class CashReceiptTypeController extends Controller
                 'updated_by' => auth()->id(),
             ]);
 
-            $freshType = $type->fresh();
-
             DB::commit();
-
-            ActivityLogSystem::logAction(
-                description: "a modifié la catégorie d'encaissement « {$oldName} » en « {$freshType->name} »",
-                permission: 'CashReceiptTypeController::update',
-                moduleCode: 'BAR, RESTAURANT',
-                statusCode: 200
-            );
 
             return response()->json([
                 'status' => 'success',

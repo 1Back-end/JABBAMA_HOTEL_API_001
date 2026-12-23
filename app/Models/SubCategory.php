@@ -13,12 +13,10 @@ class SubCategory extends Model
 
     protected $table = 'sub_categories';
 
-    // Clé primaire en UUID
     protected $primaryKey = 'uuid';
     public $incrementing = false;
     protected $keyType = 'string';
 
-    // Champs modifiables
     protected $fillable = [
         'code',
         'category_uuid',
@@ -30,19 +28,14 @@ class SubCategory extends Model
         'parent_uuid'
     ];
 
-    // Champs cachés / masqués
     protected $hidden = [
         'deleted_at',
     ];
 
-    // Valeurs par défaut
     protected $attributes = [
         'is_active' => true,
     ];
 
-    /**
-     * Boot method pour générer UUID et code automatiquement
-     */
     protected static function boot()
     {
         parent::boot();

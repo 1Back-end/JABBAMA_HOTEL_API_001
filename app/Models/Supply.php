@@ -19,6 +19,7 @@ class Supply extends Model
     protected $primaryKey = 'uuid';
     public $incrementing = false;
     protected $keyType = 'string';
+    protected static bool $loggingActivity = false;
 
     protected $fillable = [
         'uuid',
@@ -66,16 +67,270 @@ class Supply extends Model
     {
         return SupplyType::safeLabel($this->type);
     }
-    public static function boot()
+    public static function boot(): void
     {
         parent::boot();
-        static::creating(function ($model) {
-            $prefix = '#';
-            $timestamp = now()->format('ymdHi');
 
-            $random = strtoupper(Str::random(7));
-            $model->reference = $prefix . $timestamp . $random;
-            $model->uuid = (string) Str::uuid();
+        static::creating(function (self $model): void {
+            if (empty($model->uuid)) {
+                $model->uuid = (string) Str::uuid();
+            }
+
+            if (empty($model->reference)) {
+                $prefix = '#';
+                $timestamp = now()->format('ymdHi');
+                $random = strtoupper(Str::random(7));
+                $model->reference = $prefix . $timestamp . $random;
+            }
+        });
+
+        static::created(function (self $model): void {
+            if (static::$loggingActivity) {
+                return;
+            }
+
+            $context = $model->orderContext();
+
+            $model->recordActivity(
+                "Création de l'approvisionnement de stocks « {$model->reference} »{$context}",
+                $model->created_by
+            );
+        });
+
+        static::updated(function (self $model): void {
+            if (static::$loggingActivity) {
+                return;
+            }
+
+            $changes = collect($model->getChanges())
+                ->except(['updated_at', 'deleted_at'])
+                ->all();
+
+            if ($changes === []) {
+                return;
+            }
+
+            $actorId = $model->updated_by ?? auth()->id();
+            $context = $model->orderContext();
+
+            if (array_key_exists('status', $changes)) {
+                $status = (string) $model->status;
+
+                $reason = match ($status) {
+                    SupplyStatus::REJECTED->value => $model->rejection_reason,
+                    SupplyStatus::CANCELLED->value => $model->reason_cancel,
+                    SupplyStatus::PARTIALLY_VALIDATED->value => $model->partial_validation_reason,
+                    default => null,
+                };
+                $suffix = $reason ? " (motif : {$reason})" : '';
+
+                $description = match ($status) {
+                    SupplyStatus::VALIDATED->value => "Validation complète de l'approvisionnement de stocks « {$model->reference} »{$context}",
+                    SupplyStatus::PARTIALLY_VALIDATED->value => "Validation partielle de l'approvisionnement de stocks « {$model->reference} »{$context}{$suffix}",
+                    SupplyStatus::REJECTED->value => "Rejet de l'approvisionnement de stocks « {$model->reference} »{$context}{$suffix}",
+                    SupplyStatus::CANCELLED->value => "Annulation de l'approvisionnement de stocks « {$model->reference} »{$context}{$suffix}",
+                    SupplyStatus::IN_PROGRESS->value => "Mise en cours de l'approvisionnement de stocks « {$model->reference} »{$context}",
+                    SupplyStatus::IN_DISCUSS->value => "Mise en discussion de l'approvisionnement de stocks « {$model->reference} »{$context}",
+                    SupplyStatus::DRAFT->value => "Remise en brouillon de l'approvisionnement de stocks « {$model->reference} »{$context}",
+                    default => "Changement de statut de l'approvisionnement de stocks « {$model->reference} »{$context} (" .
+                        SupplyStatus::safeLabel($model->getOriginal('status')) .
+                        ' → ' .
+                        SupplyStatus::safeLabel($status) . ')',
+                };
+
+                $model->recordActivity($description, $actorId);
+
+                $otherChanges = collect($changes)
+                    ->except([
+                        'status',
+                        'validated_by',
+                        'validated_at',
+                        'partially_validated_by',
+                        'partial_validation_reason',
+                        'rejected_by',
+                        'rejection_reason',
+                        'cancelled_by',
+                        'reason_cancel',
+                        'transferred_by',
+                        'transferred_at',
+                        'receiver_by',
+                        'updated_by',
+                    ])
+                    ->all();
+
+                if ($otherChanges === []) {
+                    return;
+                }
+            }
+
+            $model->recordActivity(
+                "Modification de l'approvisionnement de stocks « {$model->reference} »{$context}",
+                $actorId
+            );
+        });
+
+        static::deleted(function (self $model): void {
+            if (static::$loggingActivity) {
+                return;
+            }
+
+            $context = $model->orderContext();
+            $description = $model->isForceDeleting()
+                ? "Suppression définitive de l'approvisionnement de stocks « {$model->reference} »{$context}"
+                : "Suppression de l'approvisionnement de stocks « {$model->reference} »{$context}";
+
+            $model->recordActivity($description, $model->updated_by ?? auth()->id());
+        });
+
+        static::restored(function (self $model): void {
+            if (static::$loggingActivity) {
+                return;
+            }
+
+            $context = $model->orderContext();
+
+            $model->recordActivity(
+                "Restauration de l'approvisionnement de stocks « {$model->reference} »{$context}",
+                $model->updated_by ?? auth()->id()
+            );
+        });
+    }
+
+    public function validateSupply(int|string $userId): void
+    {
+        $this->runWithoutAutoLog(function () use ($userId): void {
+            $this->update([
+                'status' => SupplyStatus::VALIDATED->value,
+                'validated_by' => $userId,
+                'validated_at' => now(),
+                'updated_by' => $userId,
+            ]);
+        });
+
+        $context = $this->orderContext();
+        $this->recordActivity(
+            "Validation complète de l'approvisionnement de stocks « {$this->reference} »{$context}",
+            $userId
+        );
+    }
+
+    public function partiallyValidate(int|string $userId, ?string $reason = null): void
+    {
+        $this->runWithoutAutoLog(function () use ($userId, $reason): void {
+            $payload = [
+                'status' => SupplyStatus::PARTIALLY_VALIDATED->value,
+                'partially_validated_by' => $userId,
+                'updated_by' => $userId,
+            ];
+
+            if ($reason !== null && $reason !== '') {
+                $payload['partial_validation_reason'] = $reason;
+            }
+
+            $this->update($payload);
+        });
+
+        $context = $this->orderContext();
+        $suffix = $reason ? " (motif : {$reason})" : '';
+        $this->recordActivity(
+            "Validation partielle de l'approvisionnement de stocks « {$this->reference} »{$context}{$suffix}",
+            $userId
+        );
+    }
+
+    public function reject(int|string $userId, string $reason): void
+    {
+        $this->runWithoutAutoLog(function () use ($userId, $reason): void {
+            $this->update([
+                'status' => SupplyStatus::REJECTED->value,
+                'rejected_by' => $userId,
+                'rejection_reason' => $reason,
+                'updated_by' => $userId,
+            ]);
+        });
+
+        $context = $this->orderContext();
+        $this->recordActivity(
+            "Rejet de l'approvisionnement de stocks « {$this->reference} »{$context} (motif : {$reason})",
+            $userId
+        );
+    }
+
+    public function cancel(int|string $userId, ?string $reason = null): void
+    {
+        $this->runWithoutAutoLog(function () use ($userId, $reason): void {
+            $payload = [
+                'status' => SupplyStatus::CANCELLED->value,
+                'cancelled_by' => $userId,
+                'updated_by' => $userId,
+            ];
+
+            if ($reason !== null && $reason !== '') {
+                $payload['reason_cancel'] = $reason;
+            }
+
+            $this->update($payload);
+        });
+
+        $context = $this->orderContext();
+        $suffix = $reason ? " (motif : {$reason})" : '';
+        $this->recordActivity(
+            "Annulation de l'approvisionnement de stocks « {$this->reference} »{$context}{$suffix}",
+            $userId
+        );
+    }
+
+    public function markTransferred(int|string $userId, int|string|null $receiverId = null): void
+    {
+        $this->runWithoutAutoLog(function () use ($userId, $receiverId): void {
+            $payload = [
+                'transferred_by' => $userId,
+                'transferred_at' => now(),
+                'updated_by' => $userId,
+            ];
+
+            if ($receiverId !== null) {
+                $payload['receiver_by'] = $receiverId;
+            }
+
+            $this->update($payload);
+        });
+
+        $context = $this->orderContext();
+        $this->recordActivity(
+            "Transfert de l'approvisionnement de stocks « {$this->reference} »{$context}",
+            $userId
+        );
+    }
+
+    protected function orderContext(): string
+    {
+        $orderRef = $this->purchaseOrder?->reference
+            ?? ($this->purchase_order_uuid
+                ? PurchaseOrder::where('uuid', $this->purchase_order_uuid)->value('reference')
+                : null);
+
+        return $orderRef ? " pour la commande « {$orderRef} »" : '';
+    }
+
+    protected function runWithoutAutoLog(callable $callback): void
+    {
+        static::$loggingActivity = true;
+
+        try {
+            $callback();
+        } finally {
+            static::$loggingActivity = false;
+        }
+    }
+
+    protected function recordActivity(string $description, int|string|null $userId = null): void
+    {
+        $this->runWithoutAutoLog(function () use ($description, $userId): void {
+            ActivityLogSystem::record(
+                description: $description,
+                userId: $userId
+            );
         });
     }
 

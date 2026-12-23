@@ -27,11 +27,9 @@ class SupplyInvoice extends Model
     protected static function booted()
     {
         static::creating(function ($invoice) {
-            // Générer UUID si pas défini
             if (empty($invoice->uuid)) {
                 $invoice->uuid = (string) Str::uuid();
             }
-            // Générer invoice_number si pas défini
             if (empty($invoice->invoice_number)) {
                 $invoice->invoice_number = self::generateInvoiceNumber();
             }

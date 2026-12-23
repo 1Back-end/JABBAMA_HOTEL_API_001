@@ -21,6 +21,7 @@ use Spatie\Permission\Traits\HasRoles;
 class User extends Authenticatable
 {
     use HasFactory, HasRoles, SoftDeletes, HasApiTokens, Notifiable;
+    protected static bool $loggingActivity = false;
 
     protected $fillable = [
         'created_by',
@@ -45,6 +46,112 @@ class User extends Authenticatable
     protected $casts = [
         'password_expiated_at' => 'datetime'
     ];
+
+    protected static function booted(): void
+    {
+        parent::booted();
+
+        static::created(function (self $user): void {
+            if (static::$loggingActivity) {
+                return;
+            }
+
+            $label = $user->userLabel();
+            $actorId = $user->created_by ?? auth()->id();
+
+            $user->recordActivity("Ajout de l'utilisateur « {$label} »", $actorId);
+        });
+
+        static::updated(function (self $user): void {
+            if (static::$loggingActivity) {
+                return;
+            }
+
+            $changes = $user->getChanges();
+            unset(
+                $changes['updated_at'],
+                $changes['updated_by'],
+                $changes['connexion_counter'],
+                $changes['connected'],
+                $changes['remember_token']
+            );
+
+            if (empty($changes)) {
+                return;
+            }
+
+            $label = $user->userLabel();
+            $actorId = $user->updated_by ?? auth()->id();
+
+            if (array_key_exists('status', $changes)) {
+                $action = $user->isUserActive() ? 'Activation' : 'Désactivation';
+                $user->recordActivity("{$action} de l'utilisateur « {$label} »", $actorId);
+                return;
+            }
+
+            $user->recordActivity("Modification de l'utilisateur « {$label} »", $actorId);
+        });
+
+        static::deleted(function (self $user): void {
+            if (static::$loggingActivity) {
+                return;
+            }
+
+            $label = $user->userLabel();
+            $actorId = $user->updated_by ?? auth()->id();
+
+            $description = $user->isForceDeleting()
+                ? "Suppression définitive de l'utilisateur « {$label} »"
+                : "Suppression de l'utilisateur « {$label} »";
+
+            $user->recordActivity($description, $actorId);
+        });
+    }
+
+    protected function isUserActive(): bool
+    {
+        $status = $this->status;
+
+        if (is_bool($status)) {
+            return $status;
+        }
+
+        if (is_numeric($status)) {
+            return (int) $status === 1;
+        }
+
+        return in_array(strtolower((string) $status), ['active', 'actif', 'enabled', '1', 'true'], true);
+    }
+
+    protected function userLabel(): string
+    {
+        $fullName = trim(($this->prenom ?? '') . ' ' . ($this->nom_utilisateur ?? ''));
+
+        return $fullName !== ''
+            ? $fullName
+            : ($this->login ?? $this->email ?? "ID #{$this->id}");
+    }
+
+    protected function runWithoutAutoLog(callable $callback): void
+    {
+        static::$loggingActivity = true;
+
+        try {
+            $callback();
+        } finally {
+            static::$loggingActivity = false;
+        }
+    }
+
+    protected function recordActivity(string $description, int|string|null $userId = null): void
+    {
+        $this->runWithoutAutoLog(function () use ($description, $userId): void {
+            ActivityLogSystem::record(
+                description: $description,
+                userId: $userId
+            );
+        });
+    }
 
 
 

@@ -18,6 +18,8 @@ class OtherCashIn extends Model
     protected $primaryKey = 'uuid';
     public $incrementing = false;
     protected $keyType = 'string';
+    protected static bool $syncingModule = false;
+    protected static bool $loggingActivity = false;
 
     protected $fillable = [
         'name',
@@ -35,13 +37,122 @@ class OtherCashIn extends Model
         'reason_of_cancelled',
         'created_at',
         'updated_at',
+        'module',
     ];
 
     protected $casts = [
         'family_hierarchy_uuids' => 'array',
+        'module' => 'array',
     ];
 
     protected $appends = ['attachment_image', 'family_hierarchy_names', 'family_hierarchy_string'];
+
+    protected static function booted()
+    {
+        parent::boot();
+        static::addGlobalScope(new \App\Models\Scopes\ActiveModuleScope());
+
+        static::saving(function (self $order): void {
+            if (static::$syncingModule) {
+                return;
+            }
+
+            static::$syncingModule = true;
+
+            try {
+                app(\App\Services\ModuleLicenseService::class)
+                    ->applyToModel($order, 'module');
+            } finally {
+                static::$syncingModule = false;
+            }
+        });
+        static::created(function (self $model): void {
+            if (static::$loggingActivity) {
+                return;
+            }
+
+            $label = $model->cashInLabel();
+            $actorId = $model->created_by ?? auth()->id();
+
+            $model->recordActivity("Création de l'autre encaissement « {$label} »", $actorId);
+        });
+
+        static::updated(function (self $model): void {
+            if (static::$loggingActivity) {
+                return;
+            }
+
+            $changes = $model->getChanges();
+            unset($changes['updated_at'], $changes['updated_by']);
+
+            if (empty($changes)) {
+                return;
+            }
+
+            $label = $model->cashInLabel();
+
+            if (array_key_exists('status', $changes)) {
+                $status = strtolower((string) $model->status);
+
+                if ($status === 'validated') {
+                    $actorId = $model->validated_by ?? $model->updated_by ?? auth()->id();
+                    $model->recordActivity("Validation de l'autre encaissement « {$label} »", $actorId);
+                    return;
+                }
+
+                if ($status === 'cancelled') {
+                    $actorId = $model->cancelled_by ?? $model->updated_by ?? auth()->id();
+                    $reason = $model->reason_of_cancelled ? " (motif : {$model->reason_of_cancelled})" : '';
+                    $model->recordActivity("Annulation de l'autre encaissement « {$label} »{$reason}", $actorId);
+                    return;
+                }
+            }
+
+            $actorId = $model->updated_by ?? auth()->id();
+            $model->recordActivity("Modification de l'autre encaissement « {$label} »", $actorId);
+        });
+
+        static::deleted(function (self $model): void {
+            if (static::$loggingActivity) {
+                return;
+            }
+
+            $label = $model->cashInLabel();
+            $actorId = $model->updated_by ?? $model->cancelled_by ?? auth()->id();
+
+            $description = $model->isForceDeleting()
+                ? "Suppression définitive de l'autre encaissement « {$label} »"
+                : "Suppression de l'autre encaissement « {$label} »";
+
+            $model->recordActivity($description, $actorId);
+        });
+    }
+
+    protected function cashInLabel(): string
+    {
+        return $this->name ?: '';
+    }
+
+    protected function runWithoutAutoLog(callable $callback): void
+    {
+        static::$loggingActivity = true;
+
+        try {
+            $callback();
+        } finally {
+            static::$loggingActivity = false;
+        }
+    }
+
+    protected function recordActivity(string $description, int|string|null $userId = null): void
+    {
+        $this->runWithoutAutoLog(function () use ($description, $userId): void {
+            ActivityLogSystem::record(
+                description: $description,
+                userId: $userId
+            );
+        });
+    }
 
     public function getFamilyHierarchyNamesAttribute(): array
     {

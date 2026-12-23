@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
@@ -9,13 +10,14 @@ use Illuminate\Support\Str;
 
 class Supplier extends Model
 {
-    use HasFactory, SoftDeletes;
+    use HasFactory, SoftDeletes,HasUuids;
 
     protected $table = 'suppliers';
 
     protected $primaryKey = 'uuid';
     public $incrementing = false;
     protected $keyType = 'string';
+    protected static bool $loggingActivity = false;
 
     protected $fillable = [
         'ref',
@@ -40,21 +42,96 @@ class Supplier extends Model
     {
         parent::boot();
 
-        // Avant création
         static::creating(function ($supplier) {
-            $supplier->uuid = (string) Str::uuid();
             $supplier->ref = self::generateRef();
 
-            // 🔹 Génération du full_name
             $supplier->full_name = trim(
                 ($supplier->first_name ?? '') . ' ' . ($supplier->last_name ?? '')
             );
         });
-
-        // Avant mise à jour
         static::updating(function ($supplier) {
             $supplier->full_name = trim(
                 ($supplier->first_name ?? '') . ' ' . ($supplier->last_name ?? '')
+            );
+        });
+        static::created(function (self $supplier): void {
+            if (static::$loggingActivity) {
+                return;
+            }
+
+            $label = $supplier->supplierLabel();
+            $actorId = $supplier->created_by ?? auth()->id();
+
+            $supplier->recordActivity("Création du fournisseur « {$label} »", $actorId);
+        });
+        
+        static::updated(function (self $supplier): void {
+            if (static::$loggingActivity) {
+                return;
+            }
+
+            $changes = $supplier->getChanges();
+            unset($changes['updated_at'], $changes['updated_by'], $changes['full_name']);
+
+            if (empty($changes)) {
+                return;
+            }
+
+            $label = $supplier->supplierLabel();
+            $actorId = $supplier->updated_by ?? auth()->id();
+
+            if (array_key_exists('is_active', $changes)) {
+                $action = $supplier->is_active ? 'Activation' : 'Désactivation';
+                $supplier->recordActivity("{$action} du fournisseur « {$label} »", $actorId);
+                return;
+            }
+
+            $supplier->recordActivity("Modification du fournisseur « {$label} »", $actorId);
+        });
+
+        static::deleted(function (self $supplier): void {
+            if (static::$loggingActivity) {
+                return;
+            }
+
+            $label = $supplier->supplierLabel();
+            $actorId = $supplier->updated_by ?? auth()->id();
+
+            $description = $supplier->isForceDeleting()
+                ? "Suppression définitive du fournisseur « {$label} »"
+                : "Suppression du fournisseur « {$label} »";
+
+            $supplier->recordActivity($description, $actorId);
+        });
+    }
+    protected function supplierLabel(): string
+    {
+        if (!empty($this->company_name)) {
+            return $this->company_name;
+        }
+
+        $fullName = trim((string) ($this->full_name ?: (($this->first_name ?? '') . ' ' . ($this->last_name ?? ''))));
+
+        return $fullName !== '' ? $fullName : ($this->ref ?? "Fournisseur #{$this->uuid}");
+    }
+
+    protected function runWithoutAutoLog(callable $callback): void
+    {
+        static::$loggingActivity = true;
+
+        try {
+            $callback();
+        } finally {
+            static::$loggingActivity = false;
+        }
+    }
+
+    protected function recordActivity(string $description, int|string|null $userId = null): void
+    {
+        $this->runWithoutAutoLog(function () use ($description, $userId): void {
+            ActivityLogSystem::record(
+                description: $description,
+                userId: $userId
             );
         });
     }

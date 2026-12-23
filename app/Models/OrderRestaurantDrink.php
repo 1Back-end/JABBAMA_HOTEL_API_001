@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Enums\MenuOrderStatus;
 use App\Enums\OrderMenuRestaurantItemStatus;
 use App\Enums\PaymentOrderItemStatus;
+use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -12,13 +13,14 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 
 class OrderRestaurantDrink extends Model
 {
-    use HasFactory, SoftDeletes;
+    use HasFactory, SoftDeletes,HasFactory,HasUuids;
 
     protected $table = 'order_restaurannts_drinks';
     protected $primaryKey = 'uuid';
     public $incrementing = false;
     protected $keyType = 'string';
     protected static bool $syncingModule = false;
+    protected static bool $loggingActivity = false;
 
     protected $fillable = [
         'uuid',
@@ -76,7 +78,7 @@ class OrderRestaurantDrink extends Model
         'module' => 'array',
     ];
 
-    protected $appends = ['status_label','total_reserved_quantity','status_payment_label'];
+    protected $appends = ['status_label','total_reserved_quantity','status_payment_label','display_name'];
     public function getStatusLabelAttribute(): string
     {
         return OrderMenuRestaurantItemStatus::safeLabel($this->status);
@@ -93,18 +95,26 @@ class OrderRestaurantDrink extends Model
         ];
     }
 
+    public function getDisplayNameAttribute(): string
+    {
+        if ($this->product?->name) {
+            return $this->product->name;
+        }
+
+        $configDisplayName = $this->drinkConfig?->display_name;
+        if ($configDisplayName && $configDisplayName !== 'Boisson') {
+            return $configDisplayName;
+        }
+
+        return $this->attributes['drink_name'] ?? 'Boisson';
+    }
+
 
     protected static function boot()
     {
         parent::boot();
 
         static::addGlobalScope(new \App\Models\Scopes\ActiveModuleScope());
-
-        static::creating(function ($model) {
-            if (!$model->uuid) {
-                $model->uuid = (string) \Str::uuid();
-            }
-        });
 
         static::saving(function (self $model): void {
             unset($model->total_price);
@@ -121,6 +131,107 @@ class OrderRestaurantDrink extends Model
             } finally {
                 static::$syncingModule = false;
             }
+        });
+
+        static::updated(function (self $model): void {
+            if (static::$loggingActivity) {
+                return;
+            }
+
+            if (! $model->wasChanged('status')) {
+                return;
+            }
+
+            $actorId = $model->updated_by ?? auth()->id();
+            $drinkName = $model->drinkLabel();
+            $orderContext = $model->orderContext();
+            $status = (string) $model->status;
+
+            $reason = match ($status) {
+                OrderMenuRestaurantItemStatus::REJECTED->value,
+                OrderMenuRestaurantItemStatus::NEW_REJECTED->value => $model->reason,
+                OrderMenuRestaurantItemStatus::REJECTED_FOR_NEW_UPDATE->value => $model->reason_of_cancel_for_new_update,
+                OrderMenuRestaurantItemStatus::REJECTED_AFTER_VALIDATION->value => $model->reason_of_rejected_after_validation,
+                OrderMenuRestaurantItemStatus::DEFECTIVE->value => $model->reason_of_defective,
+                default => null,
+            };
+            $suffix = $reason ? " (motif : {$reason})" : '';
+
+            $description = match ($status) {
+                OrderMenuRestaurantItemStatus::IN_PREPARATION->value => "Mise en préparation de la boisson « {$drinkName} »{$orderContext}",
+                OrderMenuRestaurantItemStatus::PARTIAL_COMPLETED->value => "Boisson « {$drinkName} » servie partiellement{$orderContext}",
+                OrderMenuRestaurantItemStatus::TOTAL_DELIVERED->value => "Mise en prêt de la « {$drinkName} » {$orderContext}",
+                OrderMenuRestaurantItemStatus::PARTIAL_DELIVERED->value => "Service partiel de la boisson « {$drinkName} »{$orderContext}",
+                OrderMenuRestaurantItemStatus::DELIVERED->value => "Mise en servi de la boisson « {$drinkName} »{$orderContext}",
+                OrderMenuRestaurantItemStatus::DELIVERED_IN_PREPARATION->value => "Boisson « {$drinkName} » servie (en préparation){$orderContext}",
+                OrderMenuRestaurantItemStatus::NOT_DELIVERED->value => "Boisson « {$drinkName} » non servie{$orderContext}",
+                OrderMenuRestaurantItemStatus::TRANSFERRED->value => "Transfert de la boisson « {$drinkName} »{$orderContext}",
+                OrderMenuRestaurantItemStatus::REJECTED->value,
+                OrderMenuRestaurantItemStatus::NEW_REJECTED->value => "Rejet de la boisson « {$drinkName} »{$orderContext}{$suffix}",
+                OrderMenuRestaurantItemStatus::REJECTED_FOR_NEW_UPDATE->value => "Rejet du prêt de la boisson « {$drinkName} »{$orderContext}{$suffix}",
+                OrderMenuRestaurantItemStatus::REJECTED_AFTER_VALIDATION->value => "Rejet du servi de la boisson « {$drinkName} »{$orderContext}{$suffix}",
+                OrderMenuRestaurantItemStatus::DEFECTIVE->value => "Mise en défectueux de la boisson « {$drinkName} »{$orderContext}{$suffix}",
+                OrderMenuRestaurantItemStatus::FACTURATE->value => "Facturation de la boisson « {$drinkName} »{$orderContext}",
+                default => "Changement de statut de la boisson « {$drinkName} »{$orderContext} (" .
+                    OrderMenuRestaurantItemStatus::safeLabel($model->getOriginal('status')) .
+                    ' → ' .
+                    OrderMenuRestaurantItemStatus::safeLabel($status) . ')',
+            };
+
+            $model->recordActivity($description, $actorId);
+        });
+        static::deleted(function (self $model): void {
+            if (static::$loggingActivity) {
+                return;
+            }
+
+            $drinkName = $model->drinkLabel();
+            $orderContext = $model->orderContext();
+
+            $description = $model->isForceDeleting()
+                ? "Suppression définitive de la boisson « {$drinkName} »{$orderContext}"
+                : "Suppression de la boisson « {$drinkName} »{$orderContext}";
+
+            $model->recordActivity($description, $model->updated_by ?? auth()->id());
+        });
+    }
+
+    protected function drinkLabel(): string
+    {
+        $label = $this->drinkConfig?->display_name
+            ?? $this->display_name;
+
+        return $label;
+    }
+
+    protected function orderContext(): string
+    {
+        $orderCode = $this->order?->code
+            ?? ($this->order_menu_restaurant_uuid
+                ? OrderMenuRestaurant::where('uuid', $this->order_menu_restaurant_uuid)->value('code')
+                : null);
+
+        return $orderCode ? " de la commande « {$orderCode} »" : '';
+    }
+
+    protected function runWithoutAutoLog(callable $callback): void
+    {
+        static::$loggingActivity = true;
+
+        try {
+            $callback();
+        } finally {
+            static::$loggingActivity = false;
+        }
+    }
+
+    protected function recordActivity(string $description, int|string|null $userId = null): void
+    {
+        $this->runWithoutAutoLog(function () use ($description, $userId): void {
+            ActivityLogSystem::record(
+                description: $description,
+                userId: $userId
+            );
         });
     }
 

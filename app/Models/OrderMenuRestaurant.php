@@ -9,6 +9,7 @@ use App\Enums\PaymentOrderItemStatus;
 use App\Enums\PaymentOrderMenusStatus;
 use App\Enums\PurchaseOrdersStatus;
 use App\Enums\TypeClientsForPaiment;
+use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -19,7 +20,7 @@ use Illuminate\Support\Str;
 
 class OrderMenuRestaurant extends Model
 {
-    use HasFactory, SoftDeletes;
+    use HasFactory, SoftDeletes,HasUuids;
 
     protected $table = 'orders_menu_restaurants';
 
@@ -27,6 +28,7 @@ class OrderMenuRestaurant extends Model
     public $incrementing = false;
     protected $keyType = 'string';
     protected static bool $syncingModule = false;
+    protected static bool $loggingActivity = false;
 
 
     protected $fillable = [
@@ -340,13 +342,142 @@ class OrderMenuRestaurant extends Model
         });
 
         static::creating(function (self $order): void {
-            if (! $order->uuid) {
-                $order->uuid = (string) Str::uuid();
-            }
-
             if (! $order->code) {
                 $order->code = static::generateCode();
             }
+        });
+
+        static::created(function (self $order): void {
+            if (static::$loggingActivity) {
+                return;
+            }
+
+            $order->recordActivity(
+                "Création de la commande « {$order->code} »",
+                $order->created_by
+            );
+        });
+
+        static::updated(function (self $order): void {
+            if (static::$loggingActivity) {
+                return;
+            }
+
+            $changes = collect($order->getChanges())
+                ->except(['updated_at', 'deleted_at'])
+                ->all();
+
+            if ($changes === []) {
+                return;
+            }
+
+            $actorId = $order->updated_by ?? auth()->id();
+
+            if (array_key_exists('status', $changes)) {
+                $status = (string) $order->status;
+                $reason = match ($status) {
+                    MenuOrderStatus::CANCELLED->value => $order->reason_cancel,
+                    MenuOrderStatus::REJECTED->value,
+                    MenuOrderStatus::REJECTED_FOR_NEW_UPDATE->value,
+                    MenuOrderStatus::REJECTED_AFTER_VALIDATION->value => $order->reason_rejected,
+                    default => null,
+                };
+                $suffix = $reason ? " (motif : {$reason})" : '';
+
+                $description = match ($status) {
+                    MenuOrderStatus::IN_PREPARATION->value => "Mise en préparation de la commande « {$order->code} »",
+                    MenuOrderStatus::PARTIAL_COMPLETED->value => "Commande « {$order->code} » prête partiellement",
+                    MenuOrderStatus::TOTAL_DELIVERED->value => "Commande « {$order->code} » prête",
+                    MenuOrderStatus::PARTIAL_DELIVERED->value => "Service partiel de la commande « {$order->code} »",
+                    MenuOrderStatus::DELIVERED->value => "Service complet de la commande « {$order->code} »",
+                    MenuOrderStatus::TRANSFERRED->value => "Transfert de la commande « {$order->code} »",
+                    MenuOrderStatus::REJECTED->value => "Rejet de la commande « {$order->code} »{$suffix}",
+                    MenuOrderStatus::REJECTED_FOR_NEW_UPDATE->value => "Rejet du prêt de la commande « {$order->code} »{$suffix}",
+                    MenuOrderStatus::REJECTED_AFTER_VALIDATION->value => "Rejet du servi de la commande « {$order->code} »{$suffix}",
+                    MenuOrderStatus::CANCELLED->value => "Annulation de la commande « {$order->code} »{$suffix}",
+                    MenuOrderStatus::DEFECTIVE->value => "Signalement défectueux de la commande « {$order->code} »",
+                    MenuOrderStatus::FACTURATE->value => "Facturation de la commande « {$order->code} »",
+                    MenuOrderStatus::PAID->value => "Règlement de la commande « {$order->code} »",
+                    default => "Changement de statut de la commande « {$order->code} » (" .
+                        MenuOrderStatus::safeLabel($order->getOriginal('status')) .
+                        ' → ' .
+                        MenuOrderStatus::safeLabel($status) . ')',
+                };
+
+                $order->recordActivity($description, $actorId);
+
+                $otherChanges = collect($changes)
+                    ->except([
+                        'status',
+                        'validated_by',
+                        'validated_at',
+                        'cancelled_by',
+                        'cancelled_at',
+                        'reason_cancel',
+                        'rejected_by',
+                        'rejected_at',
+                        'reason_rejected',
+                        'transfered_by',
+                        'transfered_at',
+                        'received_by',
+                        'defective_by',
+                        'updated_by',
+                    ])
+                    ->all();
+
+                if ($otherChanges === []) {
+                    return;
+                }
+            }
+
+            $order->recordActivity(
+                "Modification de la commande « {$order->code} »",
+                $actorId
+            );
+        });
+
+        static::deleted(function (self $order): void {
+            if (static::$loggingActivity) {
+                return;
+            }
+
+            $description = $order->isForceDeleting()
+                ? "Suppression définitive de la commande « {$order->code} »"
+                : "Suppression de la commande « {$order->code} »";
+
+            $order->recordActivity($description, $order->updated_by ?? auth()->id());
+        });
+
+        static::restored(function (self $order): void {
+            if (static::$loggingActivity) {
+                return;
+            }
+
+            $order->recordActivity(
+                "Restauration de la commande « {$order->code} »",
+                $order->updated_by ?? auth()->id()
+            );
+        });
+
+    }
+    protected function runWithoutAutoLog(callable $callback): void
+    {
+        static::$loggingActivity = true;
+
+        try {
+            $callback();
+        } finally {
+            static::$loggingActivity = false;
+        }
+    }
+
+    public function recordActivity(string $description, int|string|null $userId = null): void
+    {
+        $this->runWithoutAutoLog(function () use ($description, $userId): void {
+            ActivityLogSystem::record(
+                description: $description,
+                userId: $userId
+            );
         });
     }
 

@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\OrderMenuRestaurantItemStatus;
 use App\Enums\PaymentOrderItemStatus;
+use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
@@ -12,7 +13,7 @@ use Illuminate\Support\Str;
 
 class OrderMenuRestaurantItem extends Model
 {
-    use HasFactory, SoftDeletes;
+    use HasFactory, SoftDeletes,HasUuids;
 
     protected $table = 'orders_menu_restaurant_items';
 
@@ -20,6 +21,7 @@ class OrderMenuRestaurantItem extends Model
     public $incrementing = false;
     protected $keyType = 'string';
     protected static bool $syncingModule = false;
+    protected static bool $loggingActivity = false;
 
     protected $fillable = [
         'uuid',
@@ -117,12 +119,6 @@ class OrderMenuRestaurantItem extends Model
 
         static::addGlobalScope(new \App\Models\Scopes\ActiveModuleScope());
 
-        static::creating(function ($model) {
-            if (!$model->uuid) {
-                $model->uuid = (string) \Str::uuid();
-            }
-        });
-
         static::saving(function (self $model): void {
             unset($model->total_price);
 
@@ -138,6 +134,166 @@ class OrderMenuRestaurantItem extends Model
             } finally {
                 static::$syncingModule = false;
             }
+        });
+        static::updated(function (self $model): void {
+            if (static::$loggingActivity) {
+                return;
+            }
+
+            $changes = collect($model->getChanges())
+                ->except(['updated_at', 'deleted_at'])
+                ->all();
+
+            if ($changes === []) {
+                return;
+            }
+
+            $actorId = $model->updated_by ?? auth()->id();
+            $menuName = $model->menuLabel();
+            $orderContext = $model->orderContext();
+
+            if (array_key_exists('status', $changes)) {
+                $status = (string) $model->status;
+
+                $reason = match ($status) {
+                    OrderMenuRestaurantItemStatus::REJECTED->value,
+                    OrderMenuRestaurantItemStatus::NEW_REJECTED->value => $model->reason,
+                    OrderMenuRestaurantItemStatus::REJECTED_FOR_NEW_UPDATE->value => $model->reason_of_cancel_for_new_update,
+                    OrderMenuRestaurantItemStatus::REJECTED_AFTER_VALIDATION->value => $model->reason_of_rejected_after_validation,
+                    OrderMenuRestaurantItemStatus::DEFECTIVE->value => $model->reason_of_defective,
+                    default => null,
+                };
+                $suffix = $reason ? " (motif : {$reason})" : '';
+
+                $description = match ($status) {
+                    OrderMenuRestaurantItemStatus::IN_PREPARATION->value => "Mise en préparation du plat « {$menuName} »{$orderContext}",
+                    OrderMenuRestaurantItemStatus::PARTIAL_COMPLETED->value => "Plat « {$menuName} » prêt partiellement{$orderContext}",
+                    OrderMenuRestaurantItemStatus::TOTAL_DELIVERED->value => "Plat « {$menuName} » prêt{$orderContext}",
+                    OrderMenuRestaurantItemStatus::PARTIAL_DELIVERED->value => "Service partiel du plat « {$menuName} »{$orderContext}",
+                    OrderMenuRestaurantItemStatus::DELIVERED->value => "Mise en servie du plat « {$menuName} »{$orderContext}",
+                    OrderMenuRestaurantItemStatus::DELIVERED_IN_PREPARATION->value => "Plat « {$menuName} » servi (en préparation){$orderContext}",
+                    OrderMenuRestaurantItemStatus::NOT_DELIVERED->value => "Plat « {$menuName} » non servi{$orderContext}",
+                    OrderMenuRestaurantItemStatus::TRANSFERRED->value => "Transfert du plat « {$menuName} »{$orderContext}",
+                    OrderMenuRestaurantItemStatus::REJECTED->value,
+                    OrderMenuRestaurantItemStatus::NEW_REJECTED->value => "Rejet du plat « {$menuName} »{$orderContext}{$suffix}",
+                    OrderMenuRestaurantItemStatus::REJECTED_FOR_NEW_UPDATE->value => "Rejet du prêt du plat « {$menuName} »{$orderContext}{$suffix}",
+                    OrderMenuRestaurantItemStatus::REJECTED_AFTER_VALIDATION->value => "Rejet du servi du plat « {$menuName} »{$orderContext}{$suffix}",
+                    OrderMenuRestaurantItemStatus::DEFECTIVE->value => "Signalement défectueux du plat « {$menuName} »{$orderContext}{$suffix}",
+                    OrderMenuRestaurantItemStatus::FACTURATE->value => "Facturation du plat « {$menuName} »{$orderContext}",
+                    default => "Changement de statut du plat « {$menuName} »{$orderContext} (" .
+                        OrderMenuRestaurantItemStatus::safeLabel($model->getOriginal('status')) .
+                        ' → ' .
+                        OrderMenuRestaurantItemStatus::safeLabel($status) . ')',
+                };
+
+                $model->recordActivity($description, $actorId);
+
+                $otherChanges = collect($changes)
+                    ->except([
+                        'status',
+                        'rejected_by',
+                        'rejected_at',
+                        'is_rejected',
+                        'reason',
+                        'make_in_preparation_at',
+                        'defective_by',
+                        'defective_at',
+                        'is_defective',
+                        'reason_of_defective',
+                        'restorated_by',
+                        'restorated_at',
+                        'is_restored',
+                        'reason_of_restoration',
+                        'cancel_for_new_update_at',
+                        'reason_of_cancel_for_new_update',
+                        'is_reason_of_cancel_for_new_update',
+                        'cancel_for_new_update_by',
+                        'rejected_after_validation_by',
+                        'rejected_after_validation_at',
+                        'reason_of_rejected_after_validation',
+                        'is_reason_of_rejected_after_validation',
+                        'updated_by',
+                    ])
+                    ->all();
+
+                if ($otherChanges === []) {
+                    return;
+                }
+            }
+
+            $model->recordActivity(
+                "Modification du plat « {$menuName} »{$orderContext}",
+                $actorId
+            );
+        });
+
+        static::deleted(function (self $model): void {
+            if (static::$loggingActivity) {
+                return;
+            }
+
+            $menuName = $model->menuLabel();
+            $orderContext = $model->orderContext();
+
+            $description = $model->isForceDeleting()
+                ? "Suppression définitive du plat « {$menuName} »{$orderContext}"
+                : "Suppression du plat « {$menuName} »{$orderContext}";
+
+            $model->recordActivity($description, $model->updated_by ?? auth()->id());
+        });
+
+        static::restored(function (self $model): void {
+            if (static::$loggingActivity) {
+                return;
+            }
+
+            $menuName = $model->menuLabel();
+            $orderContext = $model->orderContext();
+
+            $model->recordActivity(
+                "Restauration du plat « {$menuName} »{$orderContext}",
+                $model->updated_by ?? auth()->id()
+            );
+        });
+    }
+
+    protected function menuLabel(): string
+    {
+        return $this->menu?->name
+            ?? ($this->menus_restaurant_uuid
+            ? MenuRestaurant::where('uuid', $this->menus_restaurant_uuid)->value('name')
+            : null)
+            ?? 'Plat';
+    }
+
+    protected function orderContext(): string
+    {
+        $orderCode = $this->order?->code
+            ?? ($this->order_menu_restaurant_uuid
+                ? OrderMenuRestaurant::where('uuid', $this->order_menu_restaurant_uuid)->value('code')
+                : null);
+
+        return $orderCode ? " de la commande « {$orderCode} »" : '';
+    }
+
+    protected function runWithoutAutoLog(callable $callback): void
+    {
+        static::$loggingActivity = true;
+
+        try {
+            $callback();
+        } finally {
+            static::$loggingActivity = false;
+        }
+    }
+
+    protected function recordActivity(string $description, int|string|null $userId = null): void
+    {
+        $this->runWithoutAutoLog(function () use ($description, $userId): void {
+            ActivityLogSystem::record(
+                description: $description,
+                userId: $userId
+            );
         });
     }
 

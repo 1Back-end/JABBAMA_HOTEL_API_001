@@ -20,6 +20,7 @@ class ExpensePayment extends Model
     public $incrementing = false;
     protected $keyType = 'string';
     protected static bool $syncingModule = false;
+    protected static bool $loggingActivity = false;
 
     protected $fillable = [
         'uuid',
@@ -86,6 +87,89 @@ class ExpensePayment extends Model
             } finally {
                 static::$syncingModule = false;
             }
+        });
+        static::created(function (self $model): void {
+            if (static::$loggingActivity) {
+                return;
+            }
+
+            $label = $model->expenseLabel();
+            $actorId = $model->created_by ?? auth()->id();
+
+            $model->recordActivity("Création de la dépense « {$label} »", $actorId);
+        });
+
+        static::updated(function (self $model): void {
+            if (static::$loggingActivity) {
+                return;
+            }
+
+            $changes = $model->getChanges();
+            unset($changes['updated_at'], $changes['updated_by'], $changes['module']);
+
+            if (empty($changes)) {
+                return;
+            }
+
+            $label = $model->expenseLabel();
+            $actorId = $model->updated_by ?? auth()->id();
+
+            if (array_key_exists('status', $changes)) {
+                $status = strtolower((string) $model->status);
+
+                if ($status === 'validated') {
+                    $model->recordActivity("Validation de la dépense « {$label} »", $actorId);
+                    return;
+                }
+
+                if ($status === 'cancelled') {
+                    $model->recordActivity("Annulation de la dépense « {$label} »", $actorId);
+                    return;
+                }
+            }
+
+            $model->recordActivity("Modification de la dépense « {$label} »", $actorId);
+        });
+
+        static::deleted(function (self $model): void {
+            if (static::$loggingActivity) {
+                return;
+            }
+
+            $label = $model->expenseLabel();
+            $actorId = $model->updated_by ?? auth()->id();
+
+            $description = $model->isForceDeleting()
+                ? "Suppression définitive de la dépense « {$label} »"
+                : "Suppression de la dépense « {$label} »";
+
+            $model->recordActivity($description, $actorId);
+        });
+    }
+
+    protected function expenseLabel(): string
+    {
+        return $this->name ?: '';
+    }
+
+    protected function runWithoutAutoLog(callable $callback): void
+    {
+        static::$loggingActivity = true;
+
+        try {
+            $callback();
+        } finally {
+            static::$loggingActivity = false;
+        }
+    }
+
+    protected function recordActivity(string $description, int|string|null $userId = null): void
+    {
+        $this->runWithoutAutoLog(function () use ($description, $userId): void {
+            ActivityLogSystem::record(
+                description: $description,
+                userId: $userId
+            );
         });
     }
 

@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
 
 class ActivityLogSystem extends Model
@@ -74,36 +75,20 @@ class ActivityLogSystem extends Model
         });
     }
 
-    public static function logAction(
+    public static function record(
         string $description,
-        ?string $permission = null,
-        ?string $moduleCode = null,
-        ?int $statusCode = 200,
-        ?string $reference = null,
-        ?string $entityType = null,
-        ?string $entityUuid = null
-    ): ?self {
-        try {
-            $user = auth()->user();
-            $userName = $user?->nom_utilisateur ?? $user?->login ?? '';
+        int|string|null $userId = null
+    ): self {
+        $resolvedUserId = $userId ?? auth()->id();
 
-            $prefixRef = $reference ? "[{$reference}] " : '';
-
-            return static::create([
-                'permission'   => $permission,
-                'module_code'  => $moduleCode,
-                'reference'    => $reference,
-                'entity_type'  => $entityType,
-                'entity_uuid'  => $entityUuid,
-                'description'  => "{$userName} : {$prefixRef}{$description}",
-                'status_code'  => $statusCode,
-                'performed_at' => now(),
-            ]);
-        } catch (\Throwable $e) {
-            report($e);
-            return null;
-        }
+        return static::create([
+            'created_by'   => $resolvedUserId,
+            'updated_by'   => $resolvedUserId,
+            'description'  => $description,
+            'performed_at' => now(),
+        ]);
     }
+
 
     public function creator(): BelongsTo
     {

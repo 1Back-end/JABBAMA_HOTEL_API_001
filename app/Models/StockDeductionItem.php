@@ -34,8 +34,6 @@ class StockDeductionItem extends Model
         });
     }
 
-    /* ================= RELATIONS ================= */
-
     public function stockDeduction()
     {
         return $this->belongsTo(

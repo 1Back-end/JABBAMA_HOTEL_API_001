@@ -34,10 +34,6 @@ class ComplementComposition extends Model
         });
     }
 
-    /* =======================
-       RELATIONS
-    ======================= */
-
     public function complement()
     {
         return $this->belongsTo(

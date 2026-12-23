@@ -802,6 +802,18 @@ class ExtractPermissions extends Command
             'modules' => ['Gestion du restaurant', 'Gestion du bar'],
             'code' => 'RESTAURANT,BAR',
         ],
+        'view_past_log_activity_system' => [
+            'description' => "Afficher les dates antérieurs du journal d'activité du système",
+            'category' => 'Gestion de la fiche de caisse',
+            'modules' => ['Gestion du restaurant', 'Gestion du bar','Gestion des stocks'],
+            'code' => 'RESTAURANT,BAR,STOCK',
+        ],
+        'view_log_activity_system' => [
+            'description' => "Afficher le journal d'activité du système",
+            'category' => 'Gestion de la fiche de caisse',
+            'modules' => ['Gestion du restaurant', 'Gestion du bar','Gestion des stocks'],
+            'code' => 'RESTAURANT,BAR,STOCK',
+        ],
         'view_past_simple_orders' => [
             'description' => 'Afficher les dates antérieures des listes commandes',
             'category' => 'Gestion des Commandes de Stock',

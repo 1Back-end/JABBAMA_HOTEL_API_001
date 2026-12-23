@@ -28,8 +28,6 @@ class SupplySupplier extends Model
     protected static function boot(): void
     {
         parent::boot();
-
-        // Générer automatiquement un UUID lors de la création
         static::creating(function ($model) {
             if (!$model->uuid) {
                 $model->uuid = (string) Str::uuid();

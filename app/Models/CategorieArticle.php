@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
@@ -9,12 +10,13 @@ use Illuminate\Support\Str;
 
 class CategorieArticle extends Model
 {
-    use HasFactory, SoftDeletes;
+    use HasFactory, SoftDeletes,HasUuids;
 
     protected $table = 'categories_articles';
     protected $primaryKey = 'uuid';
     public $incrementing = false;
     protected $keyType = 'string';
+    protected static bool $loggingActivity = false;
 
     protected $fillable = [
         'name',
@@ -31,21 +33,61 @@ class CategorieArticle extends Model
                 $model->uuid = (string) Str::uuid();
             }
         });
+        static::created(function (self $model): void {
+            if (static::$loggingActivity) {
+                return;
+            }
+
+            $label = $model->categoryLabel();
+            $actorId = $model->created_by ?? auth()->id();
+
+            $model->recordActivity("Création de la catégorie « {$label} »", $actorId);
+        });
+
+        static::updated(function (self $model): void {
+            if (static::$loggingActivity) {
+                return;
+            }
+
+            $changes = $model->getChanges();
+            unset($changes['updated_at'], $changes['updated_by']);
+
+            if (empty($changes)) {
+                return;
+            }
+
+            $label = $model->categoryLabel();
+            $actorId = $model->updated_by ?? auth()->id();
+
+            $model->recordActivity("Modification de la catégorie d'articles « {$label} »", $actorId);
+        });
+
+        static::deleted(function (self $model): void {
+            if (static::$loggingActivity) {
+                return;
+            }
+
+            $label = $model->categoryLabel();
+            $actorId = $model->updated_by ?? auth()->id();
+
+            $description = $model->isForceDeleting()
+                ? "Suppression définitive de la catégorie d'articles « {$label} »"
+                : "Suppression de la catégorie d'articles « {$label} »";
+
+            $model->recordActivity($description, $actorId);
+        });
     }
 
-    // Relation parent
     public function parent()
     {
         return $this->belongsTo(CategorieArticle::class, 'parent_uuid', 'uuid');
     }
 
-    // Relation enfants
     public function children()
     {
         return $this->hasMany(CategorieArticle::class, 'parent_uuid', 'uuid');
     }
 
-    // Créateur et modificateur
     public function creator()
     {
         return $this->belongsTo(User::class, 'created_by');
