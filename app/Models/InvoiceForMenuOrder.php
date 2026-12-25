@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
@@ -9,14 +10,13 @@ use Illuminate\Support\Str;
 
 class InvoiceForMenuOrder extends Model
 {
-    use HasFactory, SoftDeletes;
+    use HasFactory, SoftDeletes,HasUuids;
     protected $table = 'invoices_for_menu_orders';
 
     protected $primaryKey = 'uuid';
     public $incrementing = false;
     protected $keyType = 'string';
 
-    // Champs remplissables en masse
     protected $fillable = [
         'uuid',
         'code',
@@ -29,7 +29,6 @@ class InvoiceForMenuOrder extends Model
         'order_menu_restaurant_uuid',
     ];
 
-    // Casts
     protected $casts = [
         'date_fact' => 'datetime',
         'amount' => 'integer',
@@ -41,7 +40,6 @@ class InvoiceForMenuOrder extends Model
         parent::boot();
 
         static::creating(function ($model) {
-            $model->uuid = (string) Str::uuid();
             $model->code = self::generateCode();
             $model->sequence = self::generateSequence();
         });
@@ -52,7 +50,6 @@ class InvoiceForMenuOrder extends Model
         $datePart = now()->format('Ydm');
         $prefix = '#' . $datePart;
 
-        // Chercher le dernier code global (pas par jour)
         $last = self::withTrashed()->orderBy('created_at', 'desc')->first();
 
         if ($last && preg_match('/(\d{6})$/', $last->code, $matches)) {
@@ -90,8 +87,4 @@ class InvoiceForMenuOrder extends Model
         return $this->belongsTo(User::class, 'updated_by');
     }
 
-//    public function regulations()
-//    {
-//        return $this->hasMany(RegulationForOrderMenu::class, 'invoice_uuid', 'uuid');
-//    }
 }

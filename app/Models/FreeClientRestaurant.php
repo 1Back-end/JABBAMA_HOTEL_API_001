@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
@@ -11,7 +12,7 @@ use Illuminate\Support\Str;
 
 class FreeClientRestaurant extends Model
 {
-    use HasFactory, SoftDeletes;
+    use HasFactory, SoftDeletes,HasUuids;
 
     protected $table = 'free_clients_restaurants';
     protected $primaryKey = 'uuid';
@@ -43,7 +44,6 @@ class FreeClientRestaurant extends Model
         parent::boot();
 
         static::creating(function ($model) {
-            $model->uuid = (string) Str::uuid();
             $model->code = self::generateCode();
 
             if (empty($model->full_name)) {

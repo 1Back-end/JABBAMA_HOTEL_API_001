@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\MenuComplementType;
+use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
@@ -10,7 +11,7 @@ use Illuminate\Support\Str;
 
 class ConfigurationsComplement extends Model
 {
-    use HasFactory, SoftDeletes;
+    use HasFactory, SoftDeletes,HasUuids;
 
     protected $table = 'configurations_complements';
 
@@ -59,7 +60,6 @@ class ConfigurationsComplement extends Model
         parent::boot();
 
         static::creating(function ($menu_restaurant) {
-            $menu_restaurant->uuid = (string) Str::uuid();
             $menu_restaurant->code = self::generateCode();
         });
     }

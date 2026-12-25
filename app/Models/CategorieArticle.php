@@ -28,11 +28,6 @@ class CategorieArticle extends Model
 
     protected static function booted()
     {
-        static::creating(function ($model) {
-            if (!$model->uuid) {
-                $model->uuid = (string) Str::uuid();
-            }
-        });
         static::created(function (self $model): void {
             if (static::$loggingActivity) {
                 return;

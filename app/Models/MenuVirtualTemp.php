@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
@@ -9,7 +10,7 @@ use Illuminate\Support\Str;
 
 class MenuVirtualTemp extends Model
 {
-    use SoftDeletes,HasFactory;
+    use SoftDeletes,HasFactory,HasUuids;
 
     protected $table = 'menu_virtuals_temp';
 
@@ -40,14 +41,13 @@ class MenuVirtualTemp extends Model
         parent::boot();
 
         static::creating(function ($model) {
-            $model->uuid = (string) Str::uuid();
             $model->code = self::generateCode();
         });
     }
 
     public static function generateCode(): string
     {
-        $datePart = now()->format('Ymd'); // ✔ correction du format
+        $datePart = now()->format('Ymd');
         $prefix = '#' . $datePart;
         $last = self::withTrashed()->where('code', 'like', $prefix . '%')->orderBy('code', 'desc')->first();
 

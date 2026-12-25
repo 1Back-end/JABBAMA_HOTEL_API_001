@@ -10,7 +10,7 @@ use Illuminate\Database\Eloquent\Concerns\HasUuids;
 
 class CashReceiptFamily extends Model
 {
-    use HasUuids, SoftDeletes;
+    use HasUuids, SoftDeletes,HasUuids;
 
     protected $table = 'cash_receipt_families';
 

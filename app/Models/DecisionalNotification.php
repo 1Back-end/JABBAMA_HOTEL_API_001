@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\PurchaseOrdersStatus;
 use App\Enums\PurchaseOrdersType;
+use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -12,7 +13,7 @@ use Illuminate\Support\Str;
 
 class DecisionalNotification extends Model
 {
-    use HasFactory, SoftDeletes;
+    use HasFactory, SoftDeletes,HasUuids;
 
     protected $table = 'purchase_orders_decisional_notifications';
     protected $primaryKey = 'uuid';
@@ -61,9 +62,6 @@ class DecisionalNotification extends Model
         parent::boot();
 
         static::creating(function ($model) {
-            if (empty($model->uuid)) {
-                $model->uuid = (string) Str::uuid();
-            }
         });
     }
 

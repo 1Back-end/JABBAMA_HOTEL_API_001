@@ -36,35 +36,18 @@ Route::middleware(['auth:sanctum'])->group(function () {
         Route::post('/migrations/run_migrations', [\App\Http\Controllers\MigrationController::class, 'run_migrations']);
 
 
-        /*
-         |--------------------------------------------------------------------------
-         | GESTION DES STOCKS
-         |---------------------------------------------------------------------------
-       */
-        /*
-          |--------------------------------------------------------------------------
-          | GESTION DES STOCKS (Protégé par le module STOCK)
-          |---------------------------------------------------------------------------
-          */
-        Route::middleware(['module.license:STOCK'])->group(function () {
-            require __DIR__ . '/suppliers.php';
-            require __DIR__ . '/units.php';
-            require __DIR__ . '/products.php';
-            require __DIR__ . '/category_products.php';
-            require __DIR__ . '/warehouses.php';
-            require __DIR__ . '/orders.php';
-            require __DIR__ . '/supply_orders.php';
-            require __DIR__ . '/passations.php';
-            require __DIR__ . '/stocks_adjustments.php';
-            require __DIR__ . '/deductions_stocks.php';
-            require __DIR__ . '/statistics.php';
-        });
+        require __DIR__ . '/suppliers.php';
+        require __DIR__ . '/units.php';
+        require __DIR__ . '/products.php';
+        require __DIR__ . '/category_products.php';
+        require __DIR__ . '/warehouses.php';
+        require __DIR__ . '/orders.php';
+        require __DIR__ . '/supply_orders.php';
+        require __DIR__ . '/passations.php';
+        require __DIR__ . '/stocks_adjustments.php';
+        require __DIR__ . '/deductions_stocks.php';
+        require __DIR__ . '/statistics.php';
 
-        /*
-         |--------------------------------------------------------------------------
-         | GESTION DU RESTAURANT
-         |---------------------------------------------------------------------------
-       */
         require __DIR__ . '/statistics_cooking.php';
         require __DIR__ .'/stock_performance_criteria.php';
         require __DIR__ . '/agent_stock_flow.php';

@@ -12,7 +12,7 @@ use Illuminate\Support\Str;
 
 class ActivityLogSystem extends Model
 {
-    use HasUuids,SoftDeletes,HasFactory;
+    use HasUuids,SoftDeletes,HasFactory,HasUuids;
 
     protected $table = 'activity_logs_system';
 
@@ -49,10 +49,6 @@ class ActivityLogSystem extends Model
         parent::boot();
 
         static::creating(function (self $model): void {
-            if (empty($model->{$model->getKeyName()})) {
-                $model->{$model->getKeyName()} = (string) Str::uuid();
-            }
-
             $authId = auth()->id();
 
             if ($authId !== null) {

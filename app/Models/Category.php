@@ -34,7 +34,6 @@ class Category extends Model
         parent::boot();
 
         static::creating(function ($unit) {
-            $unit->uuid = (string) Str::uuid();
             $unit->code = self::generateCode();
         });
     }

@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\TableCategoryEnum;
+use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
@@ -10,7 +11,7 @@ use Illuminate\Support\Str;
 
 class DatabaseTableMetadata extends Model
 {
-    use HasFactory, SoftDeletes;
+    use HasFactory, SoftDeletes,HasUuids;
 
     protected $table = 'database_tables_metadata';
     protected $primaryKey = 'uuid';
@@ -35,9 +36,6 @@ class DatabaseTableMetadata extends Model
     {
         parent::boot();
         static::creating(function ($model) {
-            if (empty($model->uuid)) {
-                $model->uuid = (string) Str::uuid();
-            }
         });
     }
 

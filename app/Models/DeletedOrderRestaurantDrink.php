@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Concerns\HasUuids;
 
 class DeletedOrderRestaurantDrink extends Model
 {
-    use HasFactory, HasUuids;
+    use HasFactory, HasUuids,HasFactory;
 
     protected $table = 'deleted_order_restaurant_drinks';
 

@@ -84,7 +84,6 @@ class OrderMenuRestaurantController extends Controller
         $reservationUuid = null
     ) {
 
-
         $realStock = (float) ProductPoint::where('produit_uuid', $productUuid)
             ->where('point_uuid', $warehouseUuid)
             ->value('quantity') ?? 0;
@@ -126,7 +125,7 @@ class OrderMenuRestaurantController extends Controller
         if ($quantity > $availableStock) {
 
             $productName = Product::where('uuid', $productUuid)
-                ->value('name') ?? 'Produit inconnu';
+                ->value('name') ?? '';
 
             throw new \Exception(
                 "Stock insuffisant pour « {$productName} ». Disponible : {$availableStock}, Requis : {$quantity}"
@@ -1201,13 +1200,7 @@ class OrderMenuRestaurantController extends Controller
 
         $reservationUuid = $request->reservation_uuid;
 
-        Log::info('CHECK STOCK UUID FINAL', [
-            'reservation_uuid' => $reservationUuid
-        ]);
-
         try {
-
-            // 🔹 Validation
             $validated = $request->validate([
                 'reservation_uuid' => ['required', 'uuid'],
                 'menus' => ['required', 'array', 'min:1'],
@@ -1216,47 +1209,38 @@ class OrderMenuRestaurantController extends Controller
                 'menus.*.cart_line_uuid' => ['required', 'uuid'],
             ]);
 
-            Log::info('CHECK STOCK INPUT FULL', [
-                'request' => $request->all()
-            ]);
+            $menusInput = $validated['menus'];
+            $menusUuids = collect($menusInput)->pluck('menus_restaurant_uuid')->unique()->values();
+            $cartLineUuids = collect($menusInput)->pluck('cart_line_uuid')->unique()->values();
 
-            // 🔹 Warehouse
             $warehouseUuid = Warehouse::where('is_used_for_restaurant', true)->value('uuid');
 
-            $menusUuid = collect($validated['menus'])
-                ->pluck('menus_restaurant_uuid')
-                ->toArray();
-
-            $menuItems = MenuOrderItem::with('product')
-                ->whereIn('menus_restaurant_uuid', $menusUuid)
+            $menusByUuid = MenuRestaurant::whereIn('uuid', $menusUuids)->get()->keyBy('uuid');
+            $menuItems = MenuOrderItem::with('product:uuid,name')
+                ->whereIn('menus_restaurant_uuid', $menusUuids)
                 ->get()
                 ->groupBy('menus_restaurant_uuid');
 
-            foreach ($validated['menus'] as $MenusInput) {
-
-                MenuVirtualTemp::where('reservation_uuid', $reservationUuid)
-                    ->where('cart_line_uuid', $MenusInput['cart_line_uuid'])
-                    ->where('status', 'pending')
-                    ->forceDelete();
-            }
-
+            MenuVirtualTemp::where('reservation_uuid', $reservationUuid)
+                ->whereIn('cart_line_uuid', $cartLineUuids)
+                ->where('status', 'pending')
+                ->forceDelete();
 
             $stockErrors = [];
+            $rowsToInsert = [];
+            $now = now();
 
-
-            foreach ($validated['menus'] as $menuInput) {
+            foreach ($menusInput as $menuInput) {
                 $menuUuid = $menuInput['menus_restaurant_uuid'];
-                $menu = MenuRestaurant::find($menuInput['menus_restaurant_uuid']);
-                if (!$menu) continue;
-                if (!isset($menuItems[$menuUuid]) || $menuItems[$menuUuid]->isEmpty()) {
+                $menu = $menusByUuid->get($menuUuid);
+                if (!$menu || !$menuItems->has($menuUuid) || $menuItems[$menuUuid]->isEmpty()) {
                     continue;
                 }
 
-                $menuQuantity = (int) $menuInput['quantity'];
+                $menuQuantity = (float) $menuInput['quantity'];
 
-                foreach ($menuItems[$menuInput['menus_restaurant_uuid']] ?? [] as $item) {
-
-                    $totalUsed = $menuQuantity * $item->quantity_used;
+                foreach ($menuItems[$menuUuid] as $item) {
+                    $totalUsed = $menuQuantity * (float) $item->quantity_used;
 
                     try {
                         $this->checkStock(
@@ -1265,8 +1249,21 @@ class OrderMenuRestaurantController extends Controller
                             $totalUsed,
                             $reservationUuid
                         );
-                    } catch (\Exception $e) {
 
+                        $rowsToInsert[] = [
+                            'cart_line_uuid' => $menuInput['cart_line_uuid'],
+                            'reservation_uuid' => $reservationUuid,
+                            'menus_restaurant_uuid' => $menuUuid,
+                            'product_uuid' => $item->product_uuid,
+                            'type' => 'initial',
+                            'quantity' => $menuInput['quantity'],
+                            'quantity_used' => $totalUsed,
+                            'status' => 'pending',
+                            'created_by' => $auth->id,
+                            'updated_by' => $auth->id,
+                            'last_activity_at' => $now,
+                        ];
+                    } catch (\Exception $e) {
                         $stockErrors[] = [
                             'menu_name' => $menu->name,
                             'product_name' => $item->product->name ?? 'Inconnu',
@@ -1278,45 +1275,19 @@ class OrderMenuRestaurantController extends Controller
                 }
             }
 
-            // 🔴 ERREUR STOCK
             if (!empty($stockErrors)) {
                 return response()->json([
                     'status' => 'error',
-                    'message' => collect($stockErrors)
-                        ->map(fn($e) => $e['error'])
-                        ->implode(' | '),
+                    'message' => collect($stockErrors)->pluck('error')->implode(' | '),
                     'details' => $stockErrors
                 ], 422);
             }
 
-
-            foreach ($validated['menus'] as $menuInput) {
-                $menuUuid = $menuInput['menus_restaurant_uuid'];
-                $menu = MenuRestaurant::find($menuInput['menus_restaurant_uuid']);
-                if (!$menu) continue;
-                if (!isset($menuItems[$menuUuid]) || $menuItems[$menuUuid]->isEmpty()) {
-                    continue;
+            \Illuminate\Support\Facades\DB::transaction(function () use ($rowsToInsert) {
+                foreach ($rowsToInsert as $row) {
+                    MenuVirtualTemp::create($row);
                 }
-
-                foreach ($menuItems[$menuInput['menus_restaurant_uuid']] ?? [] as $item) {
-
-                    $totalUsed = $menuInput['quantity'] * $item->quantity_used;
-
-                    MenuVirtualTemp::create([
-                        'cart_line_uuid' => $menuInput['cart_line_uuid'],
-                        'reservation_uuid' => $reservationUuid,
-                        'menus_restaurant_uuid' => $menuInput['menus_restaurant_uuid'],
-                        'product_uuid' => $item->product_uuid,
-                        'type' => 'initial',
-                        'quantity' => $menuInput['quantity'],
-                        'quantity_used' => $totalUsed,
-                        'status' => 'pending',
-                        'created_by' => $auth->id,
-                        'updated_by' => $auth->id,
-                        'last_activity_at' => now()
-                    ]);
-                }
-            }
+            });
 
             return response()->json([
                 'status' => 'success',
@@ -1326,14 +1297,12 @@ class OrderMenuRestaurantController extends Controller
             ]);
 
         } catch (\Illuminate\Validation\ValidationException $e) {
-
             return response()->json([
                 'status' => 'validation_error',
                 'errors' => $e->errors(),
             ], 422);
 
         } catch (\Exception $e) {
-
             \Log::error('checkStockOnly ERROR', [
                 'message' => $e->getMessage()
             ]);

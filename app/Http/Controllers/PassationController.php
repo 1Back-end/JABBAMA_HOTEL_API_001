@@ -38,14 +38,13 @@ class PassationController extends Controller
     public function index(Request $request)
     {
         $auth = auth()->user();
-        $roleIds = $auth->roles->pluck('id');
         $perPage = $request->input('limit', 25);
         $page = $request->input('page', 1);
 
         $query = Passation::with([
-            'agentFrom',
-            'agentTo',
-            'warehouse',
+            'agentFrom:id,nom_utilisateur',
+            'agentTo:id,nom_utilisateur',
+            'warehouse:uuid,name',
             'creator:id,nom_utilisateur',
             'updater:id,nom_utilisateur',
             'validator:id,nom_utilisateur',

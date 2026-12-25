@@ -804,13 +804,13 @@ class ExtractPermissions extends Command
         ],
         'view_past_log_activity_system' => [
             'description' => "Afficher les dates antérieurs du journal d'activité du système",
-            'category' => 'Gestion de la fiche de caisse',
+            'category' => 'Gestion des rapports decisionnels',
             'modules' => ['Gestion du restaurant', 'Gestion du bar','Gestion des stocks'],
             'code' => 'RESTAURANT,BAR,STOCK',
         ],
         'view_log_activity_system' => [
             'description' => "Afficher le journal d'activité du système",
-            'category' => 'Gestion de la fiche de caisse',
+            'category' => 'Gestion des rapports decisionnels',
             'modules' => ['Gestion du restaurant', 'Gestion du bar','Gestion des stocks'],
             'code' => 'RESTAURANT,BAR,STOCK',
         ],

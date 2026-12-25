@@ -10,7 +10,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 
 class DeletedOrderMenuRestaurantItem extends Model
 {
-    use HasFactory,HasUuids;
+    use HasFactory,HasUuids,HasFactory;
     protected $table = 'deleted_order_menu_restaurant_items';
 
     protected $primaryKey = 'uuid';

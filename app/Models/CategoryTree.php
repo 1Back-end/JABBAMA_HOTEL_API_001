@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
@@ -9,7 +10,7 @@ use Illuminate\Support\Str;
 
 class CategoryTree extends Model
 {
-    use SoftDeletes, HasUuids;
+    use SoftDeletes, HasUuids,HasFactory;
 
     protected $table = 'category_tree';
 
@@ -33,9 +34,6 @@ class CategoryTree extends Model
     protected static function booted()
     {
         static::creating(function ($model) {
-            if (empty($model->uuid)) {
-                $model->uuid = (string) Str::uuid();
-            }
         });
     }
 
