@@ -6098,7 +6098,7 @@ class OrderMenuRestaurantController extends Controller
             'notifications',
             'payment.regulations.method'
         ])
-            ->where('status', MenuOrderStatus::DEFECTIVE);
+            ->whereNotNull('defective_by');
 
         if ($request->filled('start_date') && $request->filled('end_date')) {
             $startDate = Carbon::createFromFormat('d-m-Y', $request->start_date)->format('Y-m-d');
@@ -9131,35 +9131,47 @@ class OrderMenuRestaurantController extends Controller
             $item->status === OrderMenuRestaurantItemStatus::DEFECTIVE->value
             && (int) $item->quantity_exactly === 0;
 
-        if ($allItems->contains($isEmptyDefective)) {
-            $remainingItems = $allItems->reject($isEmptyDefective);
+        $hasEmptyDefective = $allItems->contains($isEmptyDefective);
+        $remainingItems = $hasEmptyDefective
+            ? $allItems->reject($isEmptyDefective)->values()
+            : $allItems->values();
 
-            if ($remainingItems->isNotEmpty()) {
-                $allRemainingDelivered = $remainingItems->every(
-                    fn ($item) => (int) $item->quantity_exactly > 0
-                        && $deliveredQty($item) >= (int) $item->quantity_exactly
-                );
+        // Exception : si tous les articles sont des défectueux à quantité 0, on garde $allItems
+        $scopeItems = $remainingItems->isNotEmpty() ? $remainingItems : $allItems;
 
-                if ($allRemainingDelivered) {
-                    $order->status = MenuOrderStatus::DELIVERED->value;
-                    $order->save();
-                    return;
-                }
+        if ($hasEmptyDefective && $remainingItems->isNotEmpty()) {
+            $allRemainingDelivered = $remainingItems->every(
+                fn ($item) => (int) $item->quantity_exactly > 0
+                    && $deliveredQty($item) >= (int) $item->quantity_exactly
+            );
 
-                if ($remainingItems->contains(fn ($item) => $deliveredQty($item) > 0)) {
-                    $order->status = MenuOrderStatus::PARTIAL_DELIVERED->value;
-                    $order->save();
-                    return;
-                }
+            if ($allRemainingDelivered) {
+                $order->status = MenuOrderStatus::DELIVERED->value;
+                $order->save();
+                return;
+            }
+
+            if ($remainingItems->contains(fn ($item) => $deliveredQty($item) > 0)) {
+                $order->status = MenuOrderStatus::PARTIAL_DELIVERED->value;
+                $order->save();
+                return;
+            }
+
+            $allRemainingReady = $remainingItems->every(
+                fn ($item) => $item->status === OrderMenuRestaurantItemStatus::TOTAL_DELIVERED->value
+            );
+
+            if ($allRemainingReady) {
+                $order->status = $this->checkIfAllOrderIsReady($remainingItems);
+                $order->save();
+                return;
             }
         }
 
-        $allDelivered = $allItems->every(
+        $allDelivered = $scopeItems->every(
             fn ($item) => (int) $item->quantity_exactly > 0
                 && $deliveredQty($item) === (int) $item->quantity_exactly
         );
-
-        $anyDelivered = $allItems->contains(fn ($item) => $deliveredQty($item) > 0);
 
         if ($allDelivered) {
             $order->status = MenuOrderStatus::DELIVERED->value;
@@ -9167,12 +9179,19 @@ class OrderMenuRestaurantController extends Controller
             return;
         }
 
+        $anyDelivered = $scopeItems->contains(fn ($item) => $deliveredQty($item) > 0);
+
         if ($anyDelivered) {
             $order->status = MenuOrderStatus::PARTIAL_DELIVERED->value;
             $order->save();
+            return;
         }
 
-        $lastItem = $allItems->sortByDesc('updated_at')->first();
+        // Exception : si le dernier item modifié est un défectueux vide alors qu'il reste des items actifs
+        $lastItem = ($hasEmptyDefective && $remainingItems->isNotEmpty()
+            ? $remainingItems
+            : $allItems
+        )->sortByDesc('updated_at')->first();
 
         if ($lastItem) {
             $order->status = match ($lastItem->status) {
@@ -9183,8 +9202,8 @@ class OrderMenuRestaurantController extends Controller
                 OrderMenuRestaurantItemStatus::TRANSFERRED->value => MenuOrderStatus::TRANSFERRED->value,
                 OrderMenuRestaurantItemStatus::DEFECTIVE->value => MenuOrderStatus::DEFECTIVE->value,
                 OrderMenuRestaurantItemStatus::PARTIAL_COMPLETED->value => MenuOrderStatus::PARTIAL_COMPLETED->value,
-                OrderMenuRestaurantItemStatus::TOTAL_DELIVERED->value => $this->checkIfAllOrderIsReady($allItems),
-                OrderMenuRestaurantItemStatus::DELIVERED->value => $this->checkIfAllOrderIsDelivered($allItems),
+                OrderMenuRestaurantItemStatus::TOTAL_DELIVERED->value => $this->checkIfAllOrderIsReady($scopeItems),
+                OrderMenuRestaurantItemStatus::DELIVERED->value => $this->checkIfAllOrderIsDelivered($scopeItems),
                 default => $order->status,
             };
         }

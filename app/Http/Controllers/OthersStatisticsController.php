@@ -709,7 +709,6 @@ class OthersStatisticsController extends Controller
             return ($total > 0 ? round($defective / $total * 100, 2) : 0) . '%';
         };
 
-        // 1. Toutes les commandes de la période
         $columns = [
             DB::raw('COALESCE(SUM(quantity_exactly), 0) as total_ordered_quantity'),
             DB::raw('COALESCE(SUM(quantity_delivered), 0) as total_served_quantity'),
@@ -734,7 +733,6 @@ class OthersStatisticsController extends Controller
         // 2. Tous les défectueux de la période
         $defectiveItems = OrderMenuRestaurantDefectiveItem::with(['item.menu', 'creator'])
             ->whereBetween('created_at', [$startDate, $endDate])
-            ->where('is_deleted', true)
             ->when($userId, fn($q) => $q->where('created_by', $userId))
             ->when($menuUuidFilter, fn($q) => $q->whereHas(
                 'item',
