@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\MenuOrderStatus;
+use App\Enums\OrderMenuRestaurantItemStatus;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
@@ -56,7 +57,9 @@ class StatisticsOrderStatusMenuRestaurant extends Model
         'make_defective_by',
         'make_defectve_at',
         'facturated_at',
-        'facturated_by'
+        'facturated_by',
+        'deleted_defective_at',
+        'deleted_defective_by'
     ];
 
     protected $dates = [
@@ -76,7 +79,8 @@ class StatisticsOrderStatusMenuRestaurant extends Model
         'updated_at',
         'deleted_at',
         'make_defectve_at',
-        'facturated_at'
+        'facturated_at',
+        'deleted_defective_at',
     ];
 
     protected $appends = [
@@ -85,7 +89,7 @@ class StatisticsOrderStatusMenuRestaurant extends Model
 
     public function getStatusLabelAttribute(): string
     {
-        return MenuOrderStatus::safeLabel($this->status);
+        return OrderMenuRestaurantItemStatus::safeLabel($this->status);
     }
 
     protected static function boot()
@@ -161,6 +165,10 @@ class StatisticsOrderStatusMenuRestaurant extends Model
     public function facturated_by()
     {
         return $this->belongsTo(User::class, 'facturated_by');
+    }
+    public function deleted_defective_by()
+    {
+        return $this->belongsTo(User::class, 'deleted_defective_by');
     }
 
 }

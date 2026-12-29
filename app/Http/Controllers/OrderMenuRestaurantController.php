@@ -5938,6 +5938,7 @@ class OrderMenuRestaurantController extends Controller
         $perPage = $request->input('limit', 25);
         $page = $request->input('page', 1);
 
+
         $query = OrderMenuRestaurant::with([
             'restaurantTable:uuid,code,table_number',
             'creator:id,nom_utilisateur,email',
@@ -5957,12 +5958,9 @@ class OrderMenuRestaurantController extends Controller
 
         if ($request->filled('date')) {
             $date = Carbon::createFromFormat('d-m-Y', $request->date)->format('Y-m-d');
-            $query->whereDate('created_at', $date);
-        } elseif ($request->filled('order_menu_restaurant_date')) {
-            $date = Carbon::createFromFormat('d-m-Y', $request->order_menu_restaurant_date)->format('Y-m-d');
-            $query->whereDate('order_menu_restaurant_date', $date);
+            $query->forReportWindow($date, 'created_at');
         } else {
-            $query->whereDate('created_at', Carbon::today());
+            $query->forReportWindow(null, 'created_at');
         }
 
         if ($request->filled('menu_restaurant_uuid')) {
@@ -6078,6 +6076,7 @@ class OrderMenuRestaurantController extends Controller
 
         $perPage = $request->input('limit', 25);
         $page = $request->input('page', 1);
+        $defectiveStatus = OrderMenuRestaurantItemStatus::DEFECTIVE->value;
 
         $query = OrderMenuRestaurant::with([
             'deletedItems.menu',
@@ -6098,7 +6097,14 @@ class OrderMenuRestaurantController extends Controller
             'notifications',
             'payment.regulations.method'
         ])
-            ->whereNotNull('defective_by');
+            ->where(function ($q) use ($defectiveStatus) {
+                $q->whereHas('items', function ($itemQuery) use ($defectiveStatus) {
+                    $itemQuery->where('status', $defectiveStatus);
+                })
+                    ->orWhereHas('drinks', function ($drinkQuery) use ($defectiveStatus) {
+                        $drinkQuery->where('status', $defectiveStatus);
+                    });
+            });
 
         if ($request->filled('start_date') && $request->filled('end_date')) {
             $startDate = Carbon::createFromFormat('d-m-Y', $request->start_date)->format('Y-m-d');
@@ -10321,6 +10327,21 @@ class OrderMenuRestaurantController extends Controller
                 \App\Models\OrderMenuRestaurantDefectiveItem::where('order_menu_restaurant_item_uuid', $item->uuid)
                     ->update(['is_deleted' => true]);
 
+                StatisticsOrderStatusMenuRestaurant::updateOrCreate(
+                    [
+                        'order_menu_restaurant_item_uuid' => $item->uuid,
+                        'status' => OrderMenuRestaurantItemStatus::DELETED_DEFECTIVE->value
+                    ],
+                    [
+                        'order_menu_restaurant_uuid' => $order->uuid,
+                        'quantity' => ($existingStat?->quantity ?? 0) + $qty,
+                        'deleted_defective_at' => now(),
+                        'deleted_defective_by' => $auth->id,
+                        'updated_by' => $auth->id,
+                        'created_by' => $existingStat?->created_by ?? $auth->id,
+                    ]
+                );
+
                 $defective->delete();
 
                 $hasRemaining = $item->statuses()
@@ -10582,6 +10603,21 @@ class OrderMenuRestaurantController extends Controller
                         'is_deleted' => true,
                         'updated_by' => $auth->id,
                     ]);
+
+                \App\Models\StatisticsOrderStatusDrink::updateOrCreate(
+                    [
+                        'order_restaurant_drink_uuid' => $drink->uuid,
+                        'status' => OrderMenuRestaurantItemStatus::DELETED_DEFECTIVE->value
+                    ],
+                    [
+                        'order_menu_restaurant_uuid' => $order->uuid,
+                        'quantity' => ($existingStat?->quantity ?? 0) + $qty,
+                        'deleted_defective_at' => now(),
+                        'deleted_defective_by' => $auth->id,
+                        'created_by' => $existingStat?->created_by ?? $auth->id,
+                        'updated_by' => $auth->id,
+                    ]
+                );
 
                 $defective->delete();
 
@@ -11533,7 +11569,8 @@ class OrderMenuRestaurantController extends Controller
             'make_new_rejected_by:id,nom_utilisateur',
             'rejected_after_validation_by:id,nom_utilisateur',
             'make_defective_by:id,nom_utilisateur',
-            'facturated_by:id,nom_utilisateur'
+            'facturated_by:id,nom_utilisateur',
+            'deleted_defective_by:id,nom_utilisateur'
         ])
             ->where('order_menu_restaurant_uuid', $orderUuid)
             ->where('order_menu_restaurant_item_uuid', $itemUuid)
@@ -11580,7 +11617,8 @@ class OrderMenuRestaurantController extends Controller
             'make_new_rejected_by:id,nom_utilisateur',
             'rejected_after_validation_by:id,nom_utilisateur',
             'make_defective_by:id,nom_utilisateur',
-            'facturated_by:id,nom_utilisateur'
+            'facturated_by:id,nom_utilisateur',
+            'deleted_defective_by:id,nom_utilisateur'
         ])
             ->where('order_menu_restaurant_uuid', $orderUuid)
             ->where('order_restaurant_drink_uuid', $itemUuid)

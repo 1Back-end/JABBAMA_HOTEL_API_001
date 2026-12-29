@@ -25,6 +25,7 @@ enum OrderMenuRestaurantItemStatus: string
      case NEW_REJECTED = 'new_rejected';
      case DEFECTIVE = 'defective';
      case FACTURATE = 'facture';
+    case DELETED_DEFECTIVE = 'deleted_defective';
 
 
     public function label(): string
@@ -42,6 +43,7 @@ enum OrderMenuRestaurantItemStatus: string
             self::DEFECTIVE => 'Défectueux',
             self::REJECTED_AFTER_VALIDATION => 'Rejet du servi(s)',
             self::FACTURATE => 'Facturée',
+            self::DELETED_DEFECTIVE => 'Suppression du défectueux',
         };
     }
 

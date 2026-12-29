@@ -33,7 +33,6 @@ class DatabaseTablesMetadataSeeder extends Seeder
                 'description' => 'Gère les paramètres généraux de facturation (dont logout_period).',
             ],
 
-            // ***************** Libellées / variables Réutilisables ***************************
             'suppliers' => [
                 'category' => TableCategoryEnum::CONFIGURATION,
                 'display_name' => 'Liste des Fournisseurs',

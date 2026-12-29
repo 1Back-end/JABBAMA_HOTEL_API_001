@@ -703,15 +703,14 @@ class OthersStatisticsController extends Controller
         $menuUuidFilter  = $request->input('menu_uuid');
         $drinkUuidFilter = $request->input('drink_uuid');
 
-        $ratio = function (int $defective, int $served): string {
-            $total = $served + $defective;
+        $ratio = function (int $defective, int $ordered): string {
+            $total = $ordered + $defective;
 
             return ($total > 0 ? round($defective / $total * 100, 2) : 0) . '%';
         };
 
         $columns = [
             DB::raw('COALESCE(SUM(quantity_exactly), 0) as total_ordered_quantity'),
-            DB::raw('COALESCE(SUM(quantity_delivered), 0) as total_served_quantity'),
         ];
 
         $menuStats = OrderMenuRestaurantItem::with('menu')
@@ -730,7 +729,6 @@ class OthersStatisticsController extends Controller
             ->get()
             ->keyBy('drink_restaurant_uuid');
 
-        // 2. Tous les défectueux de la période
         $defectiveItems = OrderMenuRestaurantDefectiveItem::with(['item.menu', 'creator'])
             ->whereBetween('created_at', [$startDate, $endDate])
             ->when($userId, fn($q) => $q->where('created_by', $userId))
@@ -743,7 +741,6 @@ class OthersStatisticsController extends Controller
 
         $defectiveDrinks = OrderMenuRestaurantDefectiveDrink::with(['drink.drinkConfig', 'creator'])
             ->whereBetween('created_at', [$startDate, $endDate])
-            ->where('is_deleted', true)
             ->when($userId, fn($q) => $q->where('created_by', $userId))
             ->when($drinkUuidFilter, fn($q) => $q->whereHas(
                 'drink',
@@ -752,7 +749,6 @@ class OthersStatisticsController extends Controller
             ->get()
             ->filter(fn($d) => $d->drink?->drinkConfig !== null);
 
-        // 3. Lignes par article + utilisateur
         $aggregate = function ($entries, callable $uuidOf, callable $infoOf, callable $priceOf, $stats) use ($ratio) {
             return $entries
                 ->groupBy(fn($e) => $uuidOf($e) . '_' . ($e->created_by ?? 'none'))
@@ -761,17 +757,16 @@ class OthersStatisticsController extends Controller
                     $uuid      = $uuidOf($first);
                     $stat      = $stats[$uuid] ?? null;
                     $defective = (int) $group->sum('quantity');
-                    $served    = (int) ($stat?->total_served_quantity ?? 0);
+                    $ordered   = (int) ($stat?->total_ordered_quantity ?? 0);
 
                     return array_merge($infoOf($first), [
                         'uuid'                       => $uuid,
                         'user_id'                    => $first->creator?->id ?? $first->created_by,
                         'user_name'                  => $first->creator?->nom_utilisateur ?? 'Inconnu',
-                        'total_times_ordered'        => $served + $defective, // modifié
-                        'total_ordered_quantity'     => (int) ($stat?->total_ordered_quantity ?? 0),
-                        'total_served_quantity'      => $served,
+                        'total_times_ordered'        => $ordered + $defective,
+                        'total_ordered_quantity'     => $ordered,
                         'total_defective_quantity'   => $defective,
-                        'defective_ratio_percentage' => $ratio($defective, $served),
+                        'defective_ratio_percentage' => $ratio($defective, $ordered),
                         'total_revenue_loss'         => (float) $group->sum(
                             fn($e) => (float) $e->quantity * (float) $priceOf($e)
                         ),
@@ -807,19 +802,17 @@ class OthersStatisticsController extends Controller
         $topComplements = $byType(\App\Enums\TypeMenu::COMPLEMENT->value);
         $topDrinks      = $byType(\App\Enums\TypeMenu::HOT_DRINK->value);
 
-        // 4. Cumuls sur toute la période
         $buildCumul = function ($defects, $stats) use ($ratio) {
             $defective = (int) $defects->sum('total_defective_quantity');
-            $served    = (int) $stats->sum('total_served_quantity');
+            $ordered   = (int) $stats->sum('total_ordered_quantity');
 
             return [
                 'total_entries'              => $defects->count(),
                 'unique_items_count'         => $stats->count(),
-                'total_times_ordered'        => $served + $defective, // modifié
-                'total_ordered_quantity'     => (int) $stats->sum('total_ordered_quantity'),
-                'total_served_quantity'      => $served,
+                'total_times_ordered'        => $ordered + $defective,
+                'total_ordered_quantity'     => $ordered,
                 'total_defective_quantity'   => $defective,
-                'defective_ratio_percentage' => $ratio($defective, $served),
+                'defective_ratio_percentage' => $ratio($defective, $ordered),
                 'total_revenue_loss'         => (float) $defects->sum('total_revenue_loss'),
             ];
         };

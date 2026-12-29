@@ -18,9 +18,9 @@ class AddDefaultParametersSeeder extends Seeder
                 'value' => '15',
             ],
             [
-                'key' => 'show_decisional_notifications',
-                'description' => "Activer ou désactiver l'affichage des notifications décisionnelles (true/false)",
-                'value' => 'false',
+                'key' => 'report_cutoff_hour',
+                'description' => "Heure de bascule des rapports (format HH:MM, ex. 03:00 pour 03h00 du matin)",
+                'value' => '03:00',
             ],
         ];
 

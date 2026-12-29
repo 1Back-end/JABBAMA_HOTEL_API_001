@@ -22,10 +22,8 @@ class StatisticsOrderStatusDrink extends Model
         'order_restaurant_drink_uuid',
         'status',
         'quantity',
-
         'created_by',
         'updated_by',
-
         'pending_at',
         'make_pending_by',
         'rejected_at',
@@ -56,7 +54,9 @@ class StatisticsOrderStatusDrink extends Model
         'make_defective_by',
         'make_defectve_at',
         'facturated_at',
-        'facturated_by'
+        'facturated_by',
+        'deleted_defective_at',
+        'deleted_defective_by'
     ];
 
     protected $dates = [
@@ -77,7 +77,8 @@ class StatisticsOrderStatusDrink extends Model
         'updated_at',
         'deleted_at',
         'make_defectve_at',
-        'facturated_at'
+        'facturated_at',
+        'deleted_defective_at',
     ];
 
     protected static function boot()
@@ -153,5 +154,9 @@ class StatisticsOrderStatusDrink extends Model
     public function facturated_by()
     {
         return $this->belongsTo(User::class, 'facturated_by');
+    }
+    public function deleted_defective_by()
+    {
+        return $this->belongsTo(User::class, 'deleted_defective_by');
     }
 }

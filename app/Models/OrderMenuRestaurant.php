@@ -9,6 +9,7 @@ use App\Enums\PaymentOrderItemStatus;
 use App\Enums\PaymentOrderMenusStatus;
 use App\Enums\PurchaseOrdersStatus;
 use App\Enums\TypeClientsForPaiment;
+use App\Support\ReportWindow;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -29,6 +30,7 @@ class OrderMenuRestaurant extends Model
     protected $keyType = 'string';
     protected static bool $syncingModule = false;
     protected static bool $loggingActivity = false;
+    protected static ?array $reportCutoffCache = null;
 
 
     protected $fillable = [
@@ -323,6 +325,19 @@ class OrderMenuRestaurant extends Model
 
     protected static function boot(): void
     {
+        static::resolvedCutoff();
+
+        SettingRestaurant::saved(function (SettingRestaurant $setting) {
+            if ($setting->key === ReportWindow::SETTING_KEY) {
+                static::resetReportCutoffCache();
+            }
+        });
+
+        SettingRestaurant::deleted(function (SettingRestaurant $setting) {
+            if ($setting->key === ReportWindow::SETTING_KEY) {
+                static::resetReportCutoffCache();
+            }
+        });
         parent::boot();
         static::addGlobalScope(new \App\Models\Scopes\ActiveModuleScope());
 
@@ -479,6 +494,31 @@ class OrderMenuRestaurant extends Model
                 userId: $userId
             );
         });
+    }
+
+    public static function resolvedCutoff(): array
+    {
+        if (static::$reportCutoffCache === null) {
+            static::$reportCutoffCache = ReportWindow::cutoffParts();
+        }
+
+        return static::$reportCutoffCache;
+    }
+
+    public static function resetReportCutoffCache(): void
+    {
+        static::$reportCutoffCache = null;
+        ReportWindow::clearCache();
+    }
+
+    /**
+     * Scope réutilisable dans index(), statistiques, exports, etc.
+     */
+    public function scopeForReportWindow($query, ?string $date = null, string $column = 'created_at')
+    {
+        [$start, $end] = ReportWindow::boundsFor($date);
+
+        return $query->whereBetween($column, [$start, $end]);
     }
 
 
