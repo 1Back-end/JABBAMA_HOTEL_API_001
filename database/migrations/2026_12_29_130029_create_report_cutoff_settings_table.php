@@ -11,6 +11,7 @@ return new class extends Migration
      */
     public function up(): void
     {
+        Schema::dropIfExists('report_cutoff_settings');
         Schema::create('report_cutoff_settings', function (Blueprint $table) {
             $table->id();
             $table->timestamps();

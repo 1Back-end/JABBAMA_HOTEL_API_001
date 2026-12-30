@@ -39,6 +39,7 @@ class OrderMenuRestaurantItem extends Model
         'created_by',
         'updated_by',
         'quantity_exactly',
+        'quantity_in_defective',
         'quantity_final_used',
         'rejected_by',
         'rejected_at',
@@ -73,7 +74,9 @@ class OrderMenuRestaurantItem extends Model
         'snapshot_additional_cost',
         'snapshot_composition_cost',
         'snapshot_complements_cost',
-        'module'
+        'module',
+        'is_deleted_for_defective',
+
     ];
 
     /**

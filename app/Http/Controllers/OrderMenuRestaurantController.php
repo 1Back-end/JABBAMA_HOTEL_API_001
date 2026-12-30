@@ -6097,12 +6097,12 @@ class OrderMenuRestaurantController extends Controller
             'notifications',
             'payment.regulations.method'
         ])
-            ->where(function ($q) use ($defectiveStatus) {
-                $q->whereHas('items', function ($itemQuery) use ($defectiveStatus) {
-                    $itemQuery->where('status', $defectiveStatus);
+            ->where(function ($q) {
+                $q->whereHas('items', function ($itemQuery) {
+                    $itemQuery->where('is_deleted_for_defective', true);
                 })
-                    ->orWhereHas('drinks', function ($drinkQuery) use ($defectiveStatus) {
-                        $drinkQuery->where('status', $defectiveStatus);
+                    ->orWhereHas('drinks', function ($drinkQuery) {
+                        $drinkQuery->where('is_deleted_for_defective', true);
                     });
             });
 
@@ -6327,7 +6327,7 @@ class OrderMenuRestaurantController extends Controller
                 'roomService.paymentLines' => fn ($q) => $q
                     ->whereNull('deleted_at')
                     ->whereHas('payment', fn ($p) => $p->where('order_menu_restaurant_uuid', $uuid)),
-                'items' => fn ($q) => $q->where('status', $defective)->with([
+                'items' => fn ($q) => $q->where('is_deleted_for_defective', true)->with([
                     'menu:uuid,code,name,have_complements,type_complement_menu,have_drinks',
                     'virtuals.product:uuid,name,code',
                     'rejector:id,nom_utilisateur',
@@ -6340,7 +6340,7 @@ class OrderMenuRestaurantController extends Controller
                     'complements.complement',
                     'paymentLines',
                 ]),
-                'drinks' => fn ($q) => $q->where('status', $defective)->with([
+                'drinks' => fn ($q) => $q->where('is_deleted_for_defective', true)->with([
                     'drinkConfig.product',
                     'rejector:id,nom_utilisateur',
                     'statuses',
@@ -10313,6 +10313,7 @@ class OrderMenuRestaurantController extends Controller
                     'quantity_exactly' => max(0, $item->quantity_exactly - $qty),
                     'quantity' => max(0, $item->quantity - $qty),
                     'updated_by' => $auth->id,
+                    'is_deleted_for_defective' => true,
                 ]);
                 $this->refreshItemStatusAfterDelete($item, $auth, $order);
 
@@ -10587,6 +10588,7 @@ class OrderMenuRestaurantController extends Controller
                     'quantity_exactly' => max(0, $drink->quantity_exactly - $qty),
                     'quantity'         => max(0, $drink->quantity - $qty),
                     'updated_by'       => $auth->id,
+                    'is_deleted_for_defective' => true
                 ]);
 
                 $this->refreshDrinksStatusAfterDelete($drink, $auth, $order);

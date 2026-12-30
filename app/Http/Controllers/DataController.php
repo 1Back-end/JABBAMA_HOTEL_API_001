@@ -421,7 +421,6 @@ class DataController extends Controller
                 ];
             }
 
-            // Formatage des commandes non traitées pour la vue
             $formattedOrdersNotTraited = $ordersNotTraited->map(function ($order) {
                 return [
                     'code_facture' => $order->code,
