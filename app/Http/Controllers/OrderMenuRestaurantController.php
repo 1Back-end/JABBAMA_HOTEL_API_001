@@ -9319,7 +9319,7 @@ class OrderMenuRestaurantController extends Controller
                     $defective->updated_by = $auth->id;
                     $defective->save();
 
-                    OrderMenuRestaurantDefectiveItem::create([
+                    $deletedItem = new \App\Models\DeletedOrderMenuRestaurantItem([
                         'order_menu_restaurant_item_uuid' => $item->uuid,
                         'order_menu_restaurant_uuid' => $order->uuid,
                         'status' => $status,
@@ -9327,7 +9327,11 @@ class OrderMenuRestaurantController extends Controller
                         'reason' => $data['reason'] ?? null,
                         'type' => 'menu',
                         'created_by' => $auth->id,
+                        'created_at' => $date_or_action,
+                        'updated_at' => $date_or_action,
                     ]);
+                    $deletedItem->timestamps = false;
+                    $deletedItem->save();
                     $item->quantity_in_defective = ((int) ($item->quantity_in_defective ?? 0)) + $take;
                     $remaining -= $take;
                 }
@@ -10001,7 +10005,8 @@ class OrderMenuRestaurantController extends Controller
                             $takeDrinks,
                             $statusName,
                             $data['reason'] ?? null,
-                            $auth
+                            $auth,
+                            $date_or_action
                         );
                     }
 
@@ -10072,7 +10077,10 @@ class OrderMenuRestaurantController extends Controller
     | 📌 UPDATE VIRTUAL + HISTORY
     |--------------------------------------------------------------------------
      */
-    private function updateVirtualStockForDefective($order, $drink, $drinkConfig, $qtyDrinks, $fromStatus, $reason, $auth) {
+    private function updateVirtualStockForDefective($order, $drink, $drinkConfig, $qtyDrinks, $fromStatus, $reason, $auth,$actionDate = null) {
+        $formattedDate = $actionDate
+            ? \Carbon\Carbon::parse($actionDate)->format('Y-m-d H:i:s')
+            : now()->format('Y-m-d H:i:s');
 
         $ingredients = [];
 
@@ -10115,16 +10123,28 @@ class OrderMenuRestaurantController extends Controller
 
         foreach ($ingredients as $ing) {
 
-            OrderMenuRestaurantDefectiveDrink::create([
-                'order_restaurant_drink_uuid' => $drink->uuid,
-                'order_menu_restaurant_uuid' => $order->uuid,
-                'product_uuid' => $ing['product_uuid'],
-                'status' => $fromStatus,
-                'quantity' => $ing['qty_to_remove'],
-                'reason' => $reason,
-                'type' => 'drink',
-                'created_by' => $auth->id,
-            ]);
+            OrderMenuRestaurantDefectiveDrink::withoutTimestamps(function () use (
+                $drink,
+                $order,
+                $ing,
+                $fromStatus,
+                $reason,
+                $auth,
+                $formattedDate
+            ) {
+                return OrderMenuRestaurantDefectiveDrink::create([
+                    'order_restaurant_drink_uuid' => $drink->uuid,
+                    'order_menu_restaurant_uuid' => $order->uuid,
+                    'product_uuid' => $ing['product_uuid'],
+                    'status' => $fromStatus,
+                    'quantity' => $ing['qty_to_remove'],
+                    'reason' => $reason,
+                    'type' => 'drink',
+                    'created_by' => $auth->id,
+                    'created_at' => $formattedDate,
+                    'updated_at' => $formattedDate,
+                ]);
+            });
 
             $virtual = VirtualOrderMenuRestaurant::firstOrCreate(
                 [
@@ -10163,11 +10183,22 @@ class OrderMenuRestaurantController extends Controller
     {
         $auth = auth()->user();
 
-        $request->validate([
+        $validated = \Illuminate\Support\Facades\Validator::make($request->json()->all(), [
             'password' => 'required|string',
             'items' => 'required|array|min:1',
             'items.*.uuid' => 'required|uuid|exists:orders_menu_restaurant_items,uuid',
+        ])->validate();
+
+        $request->validate([
+            'date' => 'nullable|date_format:d-m-Y',
         ]);
+
+        $now = now();
+        $sentDate = $request->query('date');
+
+        $date_or_action = $sentDate
+            ? \Carbon\Carbon::createFromFormat('d-m-Y', $sentDate)->setTime($now->hour, $now->minute, $now->second)
+            : $now;
 
         if (!Hash::check($request->password, $auth->password)) {
             return response()->json([
@@ -10187,7 +10218,7 @@ class OrderMenuRestaurantController extends Controller
             ]);
         }
 
-        return DB::transaction(function () use ($request, $order, $auth) {
+        return DB::transaction(function () use ($request, $order, $auth,$date_or_action) {
 
             $warehouse = Warehouse::where('is_used_for_restaurant', true)
                 ->lockForUpdate()
@@ -10205,17 +10236,28 @@ class OrderMenuRestaurantController extends Controller
 
                 $qty = (int) $defective->quantity;
 
-                \App\Models\DeletedOrderMenuRestaurantItem::create([
-                    'order_menu_restaurant_uuid' => $order->uuid,
-                    'menus_restaurant_uuid'      => $item->menus_restaurant_uuid,
-                    'cart_line_uuid'             => $item->cart_line_uuid ?? null,
-                    'quantity_ordered'           => $qty,
-                    'unit_price'                 => $item->unit_price ?? 0,
-                    'created_by'                 => $item->created_by ?? $auth->id,
-                    'updated_by'                 => $auth->id,
-                    'deleted_by'                 => $auth->id,
-                    'deletion_reason'            => $request->input('deletion_reason', 'Suppression d\'éléments défectueux autorisée par mot de passe'),
-                ]);
+                \App\Models\DeletedOrderMenuRestaurantItem::withoutTimestamps(function () use (
+                    $order,
+                    $item,
+                    $qty,
+                    $auth,
+                    $request,
+                    $date_or_action
+                ) {
+                    return \App\Models\DeletedOrderMenuRestaurantItem::create([
+                        'order_menu_restaurant_uuid' => $order->uuid,
+                        'menus_restaurant_uuid'      => $item->menus_restaurant_uuid,
+                        'cart_line_uuid'             => $item->cart_line_uuid ?? null,
+                        'quantity_ordered'           => $qty,
+                        'unit_price'                 => $item->unit_price ?? 0,
+                        'created_by'                 => $item->created_by ?? $auth->id,
+                        'updated_by'                 => $auth->id,
+                        'deleted_by'                 => $auth->id,
+                        'deletion_reason'            => $request->input('deletion_reason', 'Suppression d\'éléments défectueux autorisée par mot de passe'),
+                        'created_at'                 => $date_or_action,
+                        'updated_at'                 => $date_or_action,
+                    ]);
+                });
 
                 foreach ($item->virtuals->where('item_type', 'menu') as $v) {
 
@@ -10465,11 +10507,22 @@ class OrderMenuRestaurantController extends Controller
     {
         $auth = auth()->user();
 
-        $request->validate([
+        $validated = \Illuminate\Support\Facades\Validator::make($request->json()->all(), [
             'password' => 'required|string',
             'items' => 'required|array|min:1',
             'items.*.uuid' => 'required|uuid|exists:order_restaurannts_drinks,uuid',
+        ])->validate();
+
+        $request->validate([
+            'date' => 'nullable|date_format:d-m-Y',
         ]);
+
+        $now = now();
+        $sentDate = $request->query('date');
+
+        $date_or_action = $sentDate
+            ? \Carbon\Carbon::createFromFormat('d-m-Y', $sentDate)->setTime($now->hour, $now->minute, $now->second)
+            : $now;
 
         if (!Hash::check($request->password, $auth->password)) {
             return response()->json([
@@ -10487,7 +10540,7 @@ class OrderMenuRestaurantController extends Controller
             ]);
         }
 
-        return DB::transaction(function () use ($request, $order, $auth) {
+        return DB::transaction(function () use ($request, $order, $auth,$date_or_action) {
 
             foreach ($request->items as $data) {
 
@@ -10506,7 +10559,7 @@ class OrderMenuRestaurantController extends Controller
 
                 $qty = (int) $defective->quantity;
 
-                \App\Models\DeletedOrderRestaurantDrink::create([
+                $deletedDrink = new \App\Models\DeletedOrderRestaurantDrink([
                     'order_menu_restaurant_uuid' => $order->uuid,
                     'drink_restaurant_uuid'      => $drink->drink_restaurant_uuid,
                     'quantity_ordered'           => $qty,
@@ -10515,7 +10568,11 @@ class OrderMenuRestaurantController extends Controller
                     'updated_by'                 => $auth->id,
                     'deleted_by'                 => $auth->id,
                     'deletion_reason'            => $request->input('deletion_reason', 'Suppression de boissons défectueuses autorisée par mot de passe'),
+                    'created_at'                 => $date_or_action,
+                    'updated_at'                 => $date_or_action,
                 ]);
+                $deletedDrink->timestamps = false;
+                $deletedDrink->save();
 
                 $drinkConfig = $drink->drinkConfig;
 

@@ -128,6 +128,10 @@ class OrderMenuRestaurant extends Model
         'computed_paid_amount',
         'global_status_label',
         'global_regulation_status',
+        'total_defective_items',
+        'total_defective_drinks',
+        'total_defective',
+        'total_defective_order',
     ];
     public function getGlobalStatusLabelAttribute(): string
     {
@@ -320,6 +324,30 @@ class OrderMenuRestaurant extends Model
         $drinksLabel = $drinksCount > 1 ? 'boissons' : 'boisson';
 
         return "{$menusCount} {$menusLabel} et {$drinksCount} {$drinksLabel}";
+    }
+
+    public function getTotalDefectiveItemsAttribute(): float
+    {
+        return (float) $this->items->sum(function ($item) {
+            return ($item->unit_price ?? 0) * ($item->quantity_in_defective ?? 0);
+        });
+    }
+
+    public function getTotalDefectiveDrinksAttribute(): float
+    {
+        return (float) $this->drinks->sum(function ($drink) {
+            return ($drink->unit_price ?? 0) * ($drink->quantity_in_defective ?? 0);
+        });
+    }
+
+    public function getTotalDefectiveAttribute(): float
+    {
+        return $this->total_defective_items + $this->total_defective_drinks;
+    }
+
+    public function getTotalDefectiveOrderAttribute(): float
+    {
+        return $this->total_defective;
     }
 
 

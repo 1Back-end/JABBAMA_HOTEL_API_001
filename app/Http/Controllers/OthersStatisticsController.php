@@ -763,7 +763,6 @@ class OthersStatisticsController extends Controller
             }
         }
 
-        // 3. Récupération des pertes (defective)
         $defectiveItems = OrderMenuRestaurantDefectiveItem::with(['item.menu', 'creator'])
             ->whereBetween('created_at', [$startDate, $endDate])
             ->when($userId, fn($q) => $q->where('created_by', $userId))

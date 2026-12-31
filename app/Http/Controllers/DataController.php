@@ -29,10 +29,19 @@ class DataController extends Controller
                     'restaurant_room:uuid,rooms_number',
                     'salesCategory:uuid,name,code,start_time,end_time',
                     'items.menu:uuid,code,name,have_complements,type_complement_menu,is_generated_from_complement',
-                    'items.virtuals.product:uuid,name,code',
-                    'items.complements.complement',
+                    'items' => function ($q) {
+                        $q->where('is_deleted_for_defective', false)
+                            ->with([
+                                'menu:uuid,code,name,have_complements,type_complement_menu,is_generated_from_complement',
+                                'virtuals.product:uuid,name,code',
+                                'complements.complement',
+                            ]);
+                    },
                     'payment.regulations.method',
-                    'drinks.drinkConfig.product',
+                    'drinks' => function ($q) {
+                        $q->where('is_deleted_for_defective', false)
+                            ->with('drinkConfig.product');
+                    },
                     'free_client_for_restaurant:uuid,full_name',
                     'partners_restaurant:uuid,full_name',
                     'roomService:uuid,prices',

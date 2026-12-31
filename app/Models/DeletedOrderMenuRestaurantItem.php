@@ -28,6 +28,8 @@ class DeletedOrderMenuRestaurantItem extends Model
         'updated_by',
         'deleted_by',
         'deletion_reason',
+        'created_at',
+        'updated_at' ,
     ];
 
     public function order(): BelongsTo

@@ -198,11 +198,40 @@ class MainCouranteController extends Controller
                 ];
             };
 
+            $getDefectiveOrdersData = function ($startDate, $endDate) {
+                $query = OrderMenuRestaurant::with([
+                    'items' => function ($q) {
+                        $q->where('is_deleted_for_defective', true);
+                    },
+                    'drinks' => function ($q) {
+                        $q->where('is_deleted_for_defective', true);
+                    },
+                ]);
+                if ($startDate === $endDate) {
+                    $query->whereDate('created_at', $startDate);
+                } else {
+                    $query->whereBetween('created_at', [$startDate . ' 00:00:00', $endDate . ' 23:59:59']);
+                }
+
+                $orders = $query->get();
+
+                return [
+                    'count' => (int) $orders->sum(function ($order) {
+                        return (int) $order->items->sum('quantity_in_defective')
+                            + (int) $order->drinks->sum('quantity_in_defective');
+                    }),
+                    'total_defective_order' => (float) $orders->sum('total_defective_order'),
+                ];
+            };
+
             $dataP1 = $calculateMetrics($dateDebutP1, $dateFinP1);
             $dataP2 = $calculateMetrics($dateDebutP2, $dateFinP2);
 
             $notTraitedP1 = $getNotTraitedOrdersData($dateDebutP1, $dateFinP1);
             $notTraitedP2 = $getNotTraitedOrdersData($dateDebutP2, $dateFinP2);
+
+            $defectiveP1 = $getDefectiveOrdersData($dateDebutP1, $dateFinP1);
+            $defectiveP2 = $getDefectiveOrdersData($dateDebutP2, $dateFinP2);
 
 
             $sumCategoriesP2 = collect($dataP2['totals_by_category'])->sum();
@@ -234,6 +263,9 @@ class MainCouranteController extends Controller
                 'orders_not_traited_p1' => $notTraitedP1['count'],
                 'orders_not_traited_total_order_p1' => $notTraitedP1['total_order'],
 
+                'orders_defective_p1' => $defectiveP1['count'],
+                'orders_defective_total_order_p1' => $defectiveP1['total_defective_order'],
+
                 'p2_totals_by_category' => $dataP2['totals_by_category'],
                 'p2_count_by_category' => $dataP2['count_by_category'],
                 'p2_total_bar' => $dataP2['total_bar'],
@@ -247,6 +279,9 @@ class MainCouranteController extends Controller
 
                 'orders_not_traited_p2' => $notTraitedP2['count'],
                 'orders_not_traited_total_order_p2' => $notTraitedP2['total_order'],
+
+                'orders_defective_p2' => $defectiveP2['count'],
+                'orders_defective_total_order_p2' => $defectiveP2['total_defective_order'],
 
                 'all_p2_total_amount_divers' => $all_p2_total_amount_divers,
                 'report_amount_p2' => $report_amount_p2,

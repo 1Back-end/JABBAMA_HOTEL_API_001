@@ -28,7 +28,9 @@ class OrderMenuRestaurantDefectiveDrink extends Model
         'type',
         'created_by',
         'updated_by',
-        'is_deleted'
+        'is_deleted',
+        'created_at',
+        'updated_at' ,
     ];
 
 
