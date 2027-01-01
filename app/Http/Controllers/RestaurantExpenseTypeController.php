@@ -263,12 +263,6 @@ class RestaurantExpenseTypeController extends Controller
         } catch (\Throwable $e) {
             DB::rollBack();
 
-            Log::error('Erreur storeSubFamily : ' . $e->getMessage(), [
-                'exception' => $e,
-                'payload'   => $request->all(),
-                'user_id'   => auth()->id(),
-            ]);
-
             return response()->json([
                 'status'  => 'error',
                 'message' => $e->getMessage(),
@@ -415,12 +409,6 @@ class RestaurantExpenseTypeController extends Controller
         } catch (\Throwable $e) {
             DB::rollBack();
 
-            Log::error('Erreur Update_Sub_Family : ' . $e->getMessage(), [
-                'exception' => $e,
-                'payload'   => $request->all(),
-                'user_id'   => auth()->id(),
-            ]);
-
             return response()->json([
                 'status'  => 'error',
                 'message' => $e->getMessage(),
@@ -457,7 +445,7 @@ class RestaurantExpenseTypeController extends Controller
      * Display a listing of the resource.
      * @permission RestaurantExpenseTypeController::get_all_sub_families
      * @code BAR, RESTAURANT
-     * @permission_desc Afficher la liste des sous catégories de dépenses
+     * @permission_desc Afficher la liste des sous-catégories de dépenses
      */
     public function get_all_sub_families(Request $request)
     {
@@ -619,8 +607,6 @@ class RestaurantExpenseTypeController extends Controller
                 'is_used' => $status,
                 'updated_by' => $userId,
             ]);
-
-            // recursion
             $this->toggleChildren($child->uuid, $status, $userId);
         }
     }

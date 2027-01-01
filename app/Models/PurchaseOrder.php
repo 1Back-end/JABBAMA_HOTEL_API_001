@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\PurchaseOrdersStatus;
 use App\Enums\PurchaseOrdersType;
+use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
@@ -14,7 +15,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 
 class PurchaseOrder extends Model
 {
-    use SoftDeletes, HasFactory;
+    use SoftDeletes, HasFactory,HasUuids;
 
     protected $table = 'purchase_orders';
     protected $primaryKey = 'uuid';
@@ -53,9 +54,6 @@ class PurchaseOrder extends Model
     {
         return PurchaseOrdersType::safeLabel($this->type);
     }
-
-
-
 
     public static function boot(): void
     {

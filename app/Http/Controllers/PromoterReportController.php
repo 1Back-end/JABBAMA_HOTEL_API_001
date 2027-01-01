@@ -1347,7 +1347,9 @@ class PromoterReportController extends Controller
             return (int) $group->sum(function ($order) {
                 return $order->items->filter(function ($item) {
                     return $item->menu && !$item->menu->is_generated_from_complement;
-                })->sum('quantity_exactly');
+                })->sum(function ($item) {
+                    return (int) ($item->quantity_exactly ?? 0) + (int) ($item->quantity_in_defective ?? 0);
+                });
             });
         });
 
@@ -1359,9 +1361,12 @@ class PromoterReportController extends Controller
             $validItems = $uniqueItems->filter(function ($item) {
                 return $item->menu && (bool) $item->menu->is_generated_from_complement === true;
             });
-            $totalQuantityDivers += (int) $validItems->sum('quantity_exactly');
+            $totalQuantityDivers += (int) $validItems->sum(function ($item) {
+                return (int) ($item->quantity_exactly ?? 0) + (int) ($item->quantity_in_defective ?? 0);
+            });
             $totalAmountDivers += (float) $validItems->sum(function ($item) {
-                return $item->total_price ?? (($item->unit_price ?? 0) * ($item->quantity_exactly ?? 0));
+                $qty = (int) ($item->quantity_exactly ?? 0) + (int) ($item->quantity_in_defective ?? 0);
+                return $item->total_price ?? (($item->unit_price ?? 0) * $qty);
             });
         }
 
@@ -1373,7 +1378,9 @@ class PromoterReportController extends Controller
 
         $totalBar = (float) $orders->sum('total_drinks');
         $countBar = (int) $orders->sum(function ($order) {
-            return $order->drinks->sum('quantity_exactly');
+            return $order->drinks->sum(function ($drink) {
+                return (int) ($drink->quantity_exactly ?? 0) + (int) ($drink->quantity_in_defective ?? 0);
+            });
         });
 
         return response()->json([

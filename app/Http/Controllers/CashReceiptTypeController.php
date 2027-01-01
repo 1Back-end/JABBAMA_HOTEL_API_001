@@ -210,7 +210,7 @@ class CashReceiptTypeController extends Controller
      * Display a listing of the resource.
      * @permission CashReceiptTypeController::store_family
      * @code BAR, RESTAURANT
-     * @permission_desc Créer une sous catégorie d'encaissement pour les produits du restaurant
+     * @permission_desc Créer une sous-catégorie d'encaissement pour les produits du restaurant
      */
     public function store_family(Request $request)
     {
@@ -290,7 +290,7 @@ class CashReceiptTypeController extends Controller
      * Display a listing of the resource.
      * @permission CashReceiptTypeController::update_family
      * @code BAR, RESTAURANT
-     * @permission_desc Modifier une sous catégorie d'encaissement pour les produits du restaurant
+     * @permission_desc Modifier une sous-catégorie d'encaissement pour les produits du restaurant
      */
     public function update_family(Request $request)
     {
@@ -467,7 +467,7 @@ class CashReceiptTypeController extends Controller
      * Display a listing of the resource.
      * @permission CashReceiptTypeController::Update_Sub_Family
      * @code BAR, RESTAURANT
-     * @permission_desc Modifier une sous catégorie d'encaissement non liée à l'activité
+     * @permission_desc Modifier une sous-catégorie d'encaissement non liée à l'activité
      */
     public function Update_Sub_Family(Request $request)
     {
@@ -664,7 +664,7 @@ class CashReceiptTypeController extends Controller
      * Display a listing of the resource.
      * @permission CashReceiptTypeController::get_all_families_and_sub_families
      * @code BAR, RESTAURANT
-     * @permission_desc Afficher la liste des sous catégories d'encaissements
+     * @permission_desc Afficher la liste des sous-catégories d'encaissements
      */
     public function get_all_families_and_sub_families(Request $request)
     {

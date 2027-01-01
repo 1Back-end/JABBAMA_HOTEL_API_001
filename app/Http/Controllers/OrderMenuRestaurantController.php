@@ -9319,7 +9319,7 @@ class OrderMenuRestaurantController extends Controller
                     $defective->updated_by = $auth->id;
                     $defective->save();
 
-                    $deletedItem = new \App\Models\DeletedOrderMenuRestaurantItem([
+                    $deletedItem = new \App\Models\OrderMenuRestaurantDefectiveItem([
                         'order_menu_restaurant_item_uuid' => $item->uuid,
                         'order_menu_restaurant_uuid' => $order->uuid,
                         'status' => $status,
@@ -10378,7 +10378,7 @@ class OrderMenuRestaurantController extends Controller
                     [
                         'order_menu_restaurant_uuid' => $order->uuid,
                         'quantity' => ($existingStat?->quantity ?? 0) + $qty,
-                        'deleted_defective_at' => now(),
+                        'deleted_defective_at' => $date_or_action,
                         'deleted_defective_by' => $auth->id,
                         'updated_by' => $auth->id,
                         'created_by' => $existingStat?->created_by ?? $auth->id,
@@ -10671,7 +10671,7 @@ class OrderMenuRestaurantController extends Controller
                     [
                         'order_menu_restaurant_uuid' => $order->uuid,
                         'quantity' => ($existingStat?->quantity ?? 0) + $qty,
-                        'deleted_defective_at' => now(),
+                        'deleted_defective_at' => $date_or_action,
                         'deleted_defective_by' => $auth->id,
                         'created_by' => $existingStat?->created_by ?? $auth->id,
                         'updated_by' => $auth->id,

@@ -384,10 +384,11 @@ class OrderMenuRestaurant extends Model
             }
         });
 
-        static::creating(function (self $order): void {
-            if (! $order->code) {
-                $order->code = static::generateCode();
-            }
+        static::creating(function ($model) {
+            $prefix = '#';
+            $timestamp = now()->format('yY-m-d');
+            $random = strtoupper(Str::random(7));
+            $model->code = $prefix . $timestamp . $random;
         });
 
         static::created(function (self $order): void {
